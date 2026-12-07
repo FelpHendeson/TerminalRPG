@@ -68,3 +68,9 @@ Na entrega anterior, em 07/12/2026, build/tipos e 8 testes passaram em produçã
 ## Arte
 
 Fundo original `public/images/realm.webp`, sem UI/textos/logos, gerado pela ferramenta de imagens integrada. Prompt: dark medieval fantasy MMORPG painted loading screen, lone armored knight in red cloak on an ancient bridge, ruined gothic citadel and icy blue portal, mist and mountain peaks, antique gold light, right third quiet and dark, no text, logos, UI, borders or watermark. Interface separada em HTML/CSS. Nenhum gameplay ou suporte offline foi implementado.
+
+## Validação do cadastro opcional — 07/12/2026
+
+Confirm email foi desativado e salvo no Supabase dedicado. A migração local foi alinhada à versão 20261207165524 registrada no banco para evitar reaplicação. Build/tipos aprovados; 9 testes locais passaram em 26,5 segundos. Cadastro externo em example.com iniciou sessão sem envio, logout/novo login funcionaram e o estado permaneceu pendente; tentativas de falsificar verificação por API ou metadados foram rejeitadas.
+
+Também foi recebido um link opcional real no Gmail autorizado. No ambiente local, conectado ao Supabase real, o perfil passou de pendente para verificado após consumir o link e continuou verificado ao recarregar. O estado foi confirmado no banco. A produção usa o mesmo fluxo e Supabase; os testes automatizados de produção são registrados no PR. O envio opcional continua limitado pelo SMTP, mas não impede cadastro e uso.
