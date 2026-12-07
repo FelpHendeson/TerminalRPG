@@ -1,0 +1,30 @@
+import { test, expect } from '@playwright/test';
+
+test('conta confirmada entra, persiste perfil e encerra sessão', async ({ page, context }) => {
+  const email = process.env.TEST_ACCOUNT_EMAIL;
+  const password = process.env.TEST_ACCOUNT_PASSWORD;
+  test.skip(!email || !password, 'Exige conta de teste confirmada; não inventa login bem-sucedido.');
+  await page.goto('/');
+  await page.getByLabel('E-mail', { exact: true }).fill(email!);
+  await page.getByLabel('Senha', { exact: true }).fill(password!);
+  await page.getByRole('button', { name: 'Entrar no reino' }).click();
+  await expect(page).toHaveURL(/\/perfil$/, { timeout: 30000 });
+  await expect(page.getByText('E-mail confirmado', { exact: true })).toBeVisible();
+  const sessionCookies = (await context.cookies()).filter(cookie => cookie.name.includes('auth-token') && !cookie.name.includes('code-verifier'));
+  expect(sessionCookies.length).toBeGreaterThan(0);
+  expect(sessionCookies.every(cookie => cookie.httpOnly && cookie.sameSite === 'Lax')).toBeTruthy();
+  const name = page.getByLabel('Nome de aventureiro');
+  const original = await name.inputValue();
+  await name.fill('Aventureiro em validação');
+  await page.getByRole('button', { name: 'Salvar perfil' }).click();
+  await expect(page.locator('form').getByRole('status')).toHaveText('Perfil atualizado.');
+  await page.reload();
+  await expect(name).toHaveValue('Aventureiro em validação');
+  await name.fill(original);
+  await page.getByRole('button', { name: 'Salvar perfil' }).click();
+  await expect(page.locator('form').getByRole('status')).toHaveText('Perfil atualizado.');
+  await page.getByRole('button', { name: 'Sair de todas as sessões' }).click();
+  await expect(page).toHaveURL(new URL('/', test.info().project.use.baseURL as string).href, { timeout: 30000 });
+  await page.goto('/perfil');
+  await expect(page).toHaveURL(/sessao=expirada/);
+});
