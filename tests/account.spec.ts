@@ -9,7 +9,7 @@ test('conta confirmada entra, persiste perfil e encerra sessão', async ({ page,
   await page.getByLabel('Senha', { exact: true }).fill(password!);
   await page.getByRole('button', { name: 'Entrar no reino' }).click();
   await expect(page).toHaveURL(/\/perfil$/, { timeout: 30000 });
-  await expect(page.getByText('E-mail confirmado', { exact: true })).toBeVisible();
+  await expect(page.getByText('E-mail verificado', { exact: true })).toBeVisible();
   const sessionCookies = (await context.cookies()).filter(cookie => cookie.name.includes('auth-token') && !cookie.name.includes('code-verifier'));
   expect(sessionCookies.length).toBeGreaterThan(0);
   expect(sessionCookies.every(cookie => cookie.httpOnly && cookie.sameSite === 'Lax')).toBeTruthy();
