@@ -17,7 +17,7 @@ npm test
 TEST_BASE_URL=https://terminal-rpg-ten.vercel.app npm test
 ```
 
-No PowerShell, defina `$env:TEST_BASE_URL` antes de rodar os testes. Os testes não simulam respostas do Supabase. O login inválido faz uma chamada real; os demais verificam validações, rotas, callbacks e responsividade. Não criam nem confirmam usuários automaticamente. Testes positivos de cadastro, recebimento de e-mail, recuperação, perfil e logout exigem uma caixa autorizada e uma conta de teste. Não interprete a suíte básica como comprovação desses fluxos positivos.
+No PowerShell, defina `$env:TEST_BASE_URL` antes de rodar os testes. Os testes não simulam respostas do Supabase. O login inválido faz uma chamada real; os demais verificam validações, rotas, callbacks e responsividade. Não criam nem confirmam usuários automaticamente. O teste adicional de conta autenticada exige TEST_ACCOUNT_EMAIL e TEST_ACCOUNT_PASSWORD de uma conta de teste confirmada; sem essas variáveis, ele é explicitamente ignorado. Ele valida login, cookies, persistência do perfil e logout, restaurando o nome anterior. Não execute contra uma conta em uso: o logout é global. Não coloque credenciais no Git ou em relatórios.
 
 ## Autenticação
 
@@ -63,3 +63,15 @@ Trabalhar em `dev`, validar build/typecheck/testes e preview, abrir PR `dev` →
 ## Arte
 
 `public/images/realm.webp`: fundo original gerado pela ferramenta de imagens integrada, sem UI ou texto, convertido para WebP (cerca de 190 KB). A imagem anterior do chat não estava disponível como arquivo. Prompt: dark medieval fantasy MMORPG painted loading screen, lone armored knight in red cloak on an ancient bridge, ruined gothic citadel and icy blue portal, mist and mountain peaks, antique gold light, right third quiet and dark, no text, logos, UI, borders or watermark. Interface é HTML/CSS separado da arte. Nenhum gameplay ou suporte offline foi implementado.
+
+## Evidência de validação — 07/12/2026
+
+Build de produção e TypeScript aprovados localmente. Preview e produção ficaram READY na Vercel. A suíte básica de 7 testes passou localmente e no endereço de produção. A suíte com conta confirmada foi executada separadamente com credenciais temporárias fora do Git.
+
+Em produção, foi criada uma conta de teste no e-mail autorizado pelo proprietário. O e-mail de confirmação chegou ao Gmail; o link PKCE real abriu /perfil. Cookies HttpOnly, Secure e SameSite=Lax foram inspecionados. O nome atualizado foi confirmado após recarregar e por consulta ao Supabase. Troca de senha concluiu e encerrou sessão; senha anterior foi rejeitada e a nova permitiu login. Logout voltou a bloquear /perfil. O segundo e-mail recebido foi o de recuperação: seu link abriu /redefinir-senha, a nova senha foi salva e permitiu outro login real.
+
+Uma primeira tentativa de recuperação não atingiu a mensagem de sucesso dentro do teste; o teste não registrou a mensagem de erro dessa tentativa, portanto sua causa não está comprovada. A solicitação seguinte foi aceita e o fluxo completo passou. Reenvio de confirmação não foi exercitado com envio real adicional para preservar a cota. Renovação após expiração natural do access token não foi aguardada/testada. Previews mantêm a proteção Vercel. Não foram desabilitadas confirmação de e-mail ou proteções para os testes.
+
+A conta de teste permanece confirmada, com senha temporária aleatória armazenada somente no arquivo local ignorado output/auth-test.json. O proprietário pode definir sua senha por recuperação, respeitando a cota de envio. Nenhuma senha, token ou link de e-mail foi versionado.
+
+Resultado final com conta confirmada: 8 testes Playwright aprovados em produção em 26,6 segundos. O teste aguarda o retorno à entrada após logout antes de verificar a rota protegida. Build e typecheck também aprovados. As credenciais temporárias atuais estão em output/acesso-temporario.txt, ignorado pelo Git.
