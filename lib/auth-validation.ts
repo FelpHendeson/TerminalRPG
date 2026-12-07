@@ -10,7 +10,9 @@ export function authError(error: { code?: string; status?: number }): string {
   if (error.status === 429 || error.code === 'over_email_send_rate_limit' || error.code === 'over_request_rate_limit') return 'Muitas tentativas. Aguarde alguns minutos e tente novamente.';
   switch (error.code) {
     case 'invalid_credentials': return 'E-mail ou senha incorretos.';
-    case 'email_not_confirmed': return 'Confirme seu e-mail antes de entrar. Você pode solicitar um novo link abaixo.';
+    case 'email_not_confirmed': return 'Não foi possível entrar nesta conta. Tente novamente em instantes.';
+    case 'user_already_exists':
+    case 'email_exists': return 'Este e-mail já tem uma conta. Entre ou recupere sua senha.';
     case 'email_address_not_authorized': return 'O envio de e-mails ainda está restrito pelo provedor. Tente novamente quando o serviço de e-mail estiver disponível.';
     case 'weak_password': return 'Escolha uma senha mais forte, com pelo menos 12 caracteres.';
     case 'same_password': return 'Escolha uma senha diferente da atual.';

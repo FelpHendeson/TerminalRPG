@@ -25,19 +25,30 @@ export async function authenticate(_previous: FormState, form: FormData): Promis
       const name = text(form, 'name').trim();
       if (invalid) return { error: invalid };
       if (name.length < 3 || name.length > 32) return { error: 'Seu nome deve ter entre 3 e 32 caracteres.' };
-      const { error } = await supabase.auth.signUp({ email, password, options: { data: { display_name: name }, emailRedirectTo: `${await origin()}/auth/callback` } });
+      const { data, error } = await supabase.auth.signUp({ email, password, options: { data: { display_name: name }, emailRedirectTo: `${await origin()}/auth/callback` } });
       if (error) return { error: authError(error) };
-      return { success: 'Se o cadastro estiver disponível para este e-mail, você receberá um link de confirmação. Confira também o spam e abra o link neste navegador.' };
-    } else if (mode === 'recover' || mode === 'resend') {
+      if (!data.session) return { error: 'Não foi possível iniciar sua sessão. Se já tem uma conta, entre com seu e-mail e senha.' };
+    } else if (mode === 'recover') {
       const callback = `${await origin()}/auth/callback`;
-      const { error } = mode === 'recover'
-        ? await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${callback}?next=/redefinir-senha` })
-        : await supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo: callback } });
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${callback}?next=/redefinir-senha` });
       if (error) return { error: authError(error) };
       return { success: 'Se houver uma conta elegível, enviaremos um link para seu e-mail. Confira o spam e abra o link neste navegador. Aguarde antes de solicitar outro.' };
     } else return { error: 'Solicitação inválida.' };
   } catch { return { error: 'Não foi possível conectar. Tente novamente em instantes.' }; }
   redirect('/perfil');
+}
+export async function requestVerification(_previous: FormState, _form: FormData): Promise<FormState> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user?.email) return { error: 'Sua sessão expirou. Entre novamente para verificar o e-mail.' };
+  try {
+    const { error } = await supabase.auth.signInWithOtp({
+      email: user.email,
+      options: { shouldCreateUser: false, emailRedirectTo: `${await origin()}/auth/callback` },
+    });
+    if (error) return { error: authError(error) };
+    return { success: 'Enviamos um link para seu e-mail. Abra neste navegador para verificar sua conta. Você pode continuar usando o jogo enquanto isso.' };
+  } catch { return { error: 'Não foi possível enviar agora. Tente novamente mais tarde; sua conta continua disponível.' }; }
 }
 export async function saveProfile(_previous: FormState, form: FormData): Promise<FormState> {
   const supabase = await createClient();
