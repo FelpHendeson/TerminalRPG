@@ -1,12 +1,32 @@
 {
   "name": "terminal-rpg",
-  "version": "1.0.0",
-  "description": "RPG de terminal",
-  "main": "index.js",
-  "scripts": {
-    "start": "node index.js"
+  "version": "0.0.1",
+  "private": true,
+  "description": "RPG web mobile-first",
+  "engines": {
+    "node": "24.x"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC"
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.120.0",
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "24",
+    "@types/react": "19",
+    "@types/react-dom": "19",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3"
+  }
 }
