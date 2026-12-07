@@ -1,8 +1,7 @@
-export default function Home() {
-  return <main className="mx-auto flex min-h-dvh w-full max-w-lg flex-col justify-center px-6 py-12">
-    <p className="text-xs font-semibold uppercase tracking-widest text-amber-300">Fundação · 0.0.1</p>
-    <h1 className="mt-3 text-4xl font-bold tracking-tight">Terminal RPG</h1>
-    <p className="mt-4 text-base text-slate-300">Ambiente inicial do RPG web mobile-first. Nenhuma mecânica de jogo foi implementada.</p>
-    <div className="mt-8 rounded-2xl border border-slate-700 bg-slate-900 p-5"><p className="font-medium text-emerald-300">Aplicação web carregada</p><p className="mt-2 text-sm text-slate-400">Banco de dados, autenticação e progresso serão configurados nas próximas etapas.</p></div>
-  </main>;
+import Link from 'next/link';
+import { AuthForm } from './ui/auth-form';
+export default async function Home({ searchParams }: { searchParams: Promise<{ senha?: string; sessao?: string }> }) {
+  const params = await searchParams;
+  const notice = params.senha === 'alterada' ? 'Senha alterada. Entre novamente.' : params.sessao === 'expirada' ? 'Entre para acessar sua conta.' : '';
+  return <main className="gateway"><section className="legend" aria-label="Terminal RPG"><Link className="brand" href="/">T<span>R</span></Link><p className="eyebrow">Um novo capítulo aguarda</p><h1>Além das ruínas,<br /><em>a sua lenda.</em></h1><p className="intro">O mundo esqueceu seus heróis.<br />É hora de escrever uma nova história.</p><div className="world-note"><span>01 / O despertar</span><span>Terminal RPG</span></div></section><section className="auth-panel" aria-label="Acesso à conta"><div className="panel-mark" aria-hidden="true">✧</div><p className="eyebrow">Terminal RPG</p><h2>Entre no reino</h2><p className="muted">Toda jornada começa com um nome.</p><AuthForm mode="login" notice={notice} /><p className="panel-footer">Sua história começa aqui.</p></section><footer className="site-footer">Terminal RPG <span>Fantasia • Aventura • Uma nova jornada</span></footer></main>;
 }
