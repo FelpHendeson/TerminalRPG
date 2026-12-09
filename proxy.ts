@@ -17,4 +17,4 @@ export async function proxy(request: NextRequest) {
   response.headers.set('X-Frame-Options', 'DENY');
   return response;
 }
-export const config = { matcher: ['/', '/perfil/:path*', '/redefinir-senha', '/criar-conta', '/recuperar-senha', '/confirmar-email', '/auth/:path*'] };
+export const config = { matcher: ['/', '/perfil/:path*', '/jogo/:path*', '/api/jogo/:path*', '/redefinir-senha', '/criar-conta', '/recuperar-senha', '/confirmar-email', '/auth/:path*'] };

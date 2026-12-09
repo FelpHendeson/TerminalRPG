@@ -38,6 +38,12 @@ describe('Criatura', () => {
     expect(new Criatura(lobo).escolherAcao(rngFixo(0))).toEqual({ tipo: 'atacar' });
   });
 
+  it('vida própria da espécie substitui a fórmula padrão', () => {
+    const c = new Criatura({ ...lobo, vida: 14 });
+    expect(c.statusFinais().vidaMax).toBe(14);
+    expect(c.vidaAtual).toBe(14);
+  });
+
   it('só extrai partes que exigem técnica de quem a conhece', () => {
     const c = new Criatura(lobo);
     expect(c.extrairPartes(rngFixo(0), () => false)).toEqual([{ itemId: 'carne', quantidade: 1 }]);

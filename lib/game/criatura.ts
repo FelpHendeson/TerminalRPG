@@ -1,4 +1,4 @@
-import type { Atributos } from './atributos';
+import { calcularStatus, type Atributos } from './atributos';
 import { Entidade } from './entidade';
 import { type ClassePerigo } from './perigo';
 import { chance, inteiroEntre, type Rng } from './rng';
@@ -51,6 +51,8 @@ export interface DadosCriatura {
   comportamento: Comportamento;
   nivel: number;
   atributos: Partial<Atributos>;
+  /** Vida máxima própria da espécie (porte importa mais que atributos). Sem ela, usa a fórmula padrão. */
+  vida?: number;
   /** Experiência por vencê-la. */
   xp: number;
   partes?: ParteAproveitavel[];
@@ -75,6 +77,14 @@ export class Criatura extends Entidade {
     super({ id: instanciaId, nome: definicao.nome, nivel: definicao.nivel, atributos: definicao.atributos });
     this.modeloId = definicao.id;
     this.definicao = definicao;
+    this.restaurarTudo();
+  }
+
+  override modificadores() {
+    const mods = super.modificadores();
+    if (this.definicao?.vida === undefined) return mods;
+    const semVida = calcularStatus(this.atributosBase, this.nivel, mods).vidaMax;
+    return [...mods, { alvo: 'vidaMax' as const, tipo: 'plano' as const, valor: this.definicao.vida - semVida, fonte: 'especie' }];
   }
 
   get comportamento(): Comportamento {
