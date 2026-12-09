@@ -44,3 +44,10 @@ Testes: `npm run test:unit` (Vitest). Os testes e2e continuam em `tests/` com Pl
 
 - `social.ts`: perfil público derivado do save (só nome, raça, nível e feitos) e critérios de ranking.
 - Rotas em `app/api/jogo/social/*` (ranking, busca, amigos, mensagens, grupos) usam a sessão do usuário; o RLS da migração `20261209180000_social.sql` decide o que é permitido.
+
+## Fase 4 (Armas da Alma, União, contratos, Despertar)
+
+- `alma.ts`: Arma da Alma (selada → Primeira Liberação → Liberação Superior), forma verdadeira por Habilidade Especial e afinidade, habilidade exclusiva da arma, vínculo oculto (reconhecimento, compreensão, confiança, integração), cenas do mundo interior e condições do Modo União.
+- `contratos.ts`: companheiro por contrato de besta (precisa comer) ou espiritual.
+- `batalha.ts`: ações `liberar` e `uniao`; o companheiro ataca depois do jogador.
+- `jornada.ts`: Forja Guiada, meditar e responder cenas, nomear o espírito, propor e desfazer contratos, provação do Despertar (falha lesiona, não mata).

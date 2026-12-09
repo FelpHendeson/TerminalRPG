@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   afinidadesPara, ATRIBUTOS_BASE, CATEGORIAS_LIVRO, Consumivel, Equipamento, Jornada, NOME_ATRIBUTO, NOMES_CATEGORIA_LIVRO,
-  CUSTO_FORMA, NOMES_COMPORTAMENTO, NOMES_ELEMENTO, NOMES_FORMA, NOMES_OFICIO, NOMES_ORIGEM, NOMES_PERIGO, nomeVariante, OFICIOS,
+  CUSTO_FORMA, CUSTO_LIBERACAO, CUSTO_UNIAO, HABILIDADE_DA_ARMA, NOMES_CONTRATO, NOMES_FORMA_ARMA, ACO_NECESSARIO,
+  NOMES_COMPORTAMENTO, NOMES_ELEMENTO, NOMES_FORMA, NOMES_OFICIO, NOMES_ORIGEM, NOMES_PERIGO, nomeVariante, OFICIOS,
   obterTitulo, Personagem, planejarConjuracao, requisitoEvolucaoRacial, SLOTS_EQUIPAMENTO, TECNICA_TRANSFORMACAO,
   type AcaoJogador, type AtributoBase, type EventoBatalha, type JornadaSalva, type Resultado,
 } from '../../lib/game';
@@ -12,10 +13,11 @@ import { Calibracao, type EscolhaCalibracao } from './calibracao';
 import { Social } from './social';
 import { formatarHora, textoEvento } from './textos';
 
-type Aba = 'jornada' | 'status' | 'loja' | 'mochila' | 'oficios' | 'bestiario' | 'social';
+type Aba = 'jornada' | 'status' | 'alma' | 'loja' | 'mochila' | 'oficios' | 'bestiario' | 'social';
 const ABAS: { id: Aba; nome: string }[] = [
   { id: 'jornada', nome: 'Jornada' },
   { id: 'status', nome: 'Status' },
+  { id: 'alma', nome: 'Alma' },
   { id: 'loja', nome: 'Loja' },
   { id: 'mochila', nome: 'Mochila' },
   { id: 'oficios', nome: 'Ofícios' },
@@ -192,12 +194,16 @@ export function Jogo({ userId, nomeConta }: { userId: string; nomeConta: string 
 
       {aviso ? <p className="notice error" role="alert">{aviso}</p> : null}
 
-      {emCombate ? (
+      {j.cena && !emCombate ? (
+        <MundoInterior j={j} agir={agir} />
+      ) : emCombate ? (
         <Combate j={j} eventos={eventosCombate} agir={agirEmCombate} encerrar={() => { j.encerrarCombate(); setEventosCombate([]); atualizar(); }} />
       ) : aba === 'jornada' ? (
         <Exploracao j={j} agir={agir} />
       ) : aba === 'status' ? (
         <Status j={j} agir={agir} />
+      ) : aba === 'alma' ? (
+        <Alma j={j} agir={agir} />
       ) : aba === 'loja' ? (
         <Loja j={j} agir={agir} />
       ) : aba === 'mochila' ? (
@@ -267,6 +273,7 @@ function Exploracao({ j, agir }: { j: Jornada; agir: Agir }) {
           {conhecida ? <p className="jg-desc">{NOMES_PERIGO[c.perigo]} · {NOMES_COMPORTAMENTO[c.comportamento]}{c.inteligente ? ' · Inteligente' : ''}</p> : null}
           <div className="jg-acoes">
             <button onClick={() => agir((x) => x.responderEncontro('observar'))}>Observar</button>
+            {j.podeContratar() ? <button onClick={() => agir((x) => x.responderEncontro('contrato'))}>Propor contrato</button> : null}
             {j.podeNegociar() ? <button onClick={() => agir((x) => x.responderEncontro('negociar'))}>Negociar</button> : null}
             <button onClick={() => agir((x) => x.responderEncontro('recuar'))}>Recuar</button>
             <button className="jg-perigo" onClick={() => agir((x) => x.responderEncontro('atacar'))}>Atacar</button>
@@ -357,9 +364,15 @@ function Combate({ j, eventos, agir, encerrar }: { j: Jornada; eventos: EventoBa
             : 'Observe para saber o que é.'}
         </p>
         <Barra rotulo="Vida" valor={alvo.vidaAtual} max={sa.vidaMax} cor="vida" />
-        {b.forma || b.escudoAtual > 0 ? (
+        {b.forma || b.escudoAtual > 0 || b.liberada || b.emUniao || b.temCompanheiro ? (
           <p className="jg-desc jg-efeito">
-            {[b.forma && NOMES_FORMA[b.forma], b.escudoAtual > 0 && `Barreira ${b.escudoAtual}`].filter(Boolean).join(' · ')}
+            {[
+              b.forma && NOMES_FORMA[b.forma],
+              b.escudoAtual > 0 && `Barreira ${b.escudoAtual}`,
+              b.liberada && `${p.armaDaAlma?.nome ?? 'Arma'} liberada`,
+              b.emUniao && `União (${b.turnosUniao} turnos)`,
+              b.temCompanheiro && 'Companheiro lutando',
+            ].filter(Boolean).join(' · ')}
           </p>
         ) : null}
         {analisada ? (
@@ -384,6 +397,21 @@ function Combate({ j, eventos, agir, encerrar }: { j: Jornada; eventos: EventoBa
               ) : null}
               <button onClick={() => agir({ tipo: 'fugir' })}>Fugir</button>
             </div>
+            {p.armaDaAlma && p.armaEmpunhada && (p.armaDaAlma.liberacao > 0 || p.armaDaAlma.uniaoDespertada) ? (
+              <>
+                <p className="eyebrow jg-sub">Arma da Alma</p>
+                <div className="jg-acoes">
+                  {p.armaDaAlma.liberacao > 0 ? (
+                    <button onClick={() => agir({ tipo: 'liberar' })}>
+                      {b.liberada ? 'Suprimir' : `Liberar ${p.armaDaAlma.nome ?? ''}`} {b.liberada ? null : <small>{CUSTO_LIBERACAO[p.armaDaAlma.liberacao as 1 | 2]} mana/turno</small>}
+                    </button>
+                  ) : null}
+                  {p.armaDaAlma.uniaoDespertada && !b.emUniao ? (
+                    <button onClick={() => agir({ tipo: 'uniao' })}>Modo União <small>{CUSTO_UNIAO} mana/turno</small></button>
+                  ) : null}
+                </div>
+              </>
+            ) : null}
             {p.formasDisponiveis().length > 0 ? (
               <>
                 <p className="eyebrow jg-sub">Transformação</p>
@@ -611,6 +639,9 @@ function Mochila({ j, agir }: { j: Jornada; agir: Agir }) {
             <div className="jg-hud-linha">
               <strong>{e.item.nome} <small className="jg-muted">×{e.quantidade}</small></strong>
               {e.item instanceof Consumivel ? <button className="jg-mini-btn" onClick={() => agir((x) => x.comer(e.item.id))}>Usar</button> : null}
+              {p.companheiro?.tipo === 'besta' && ['carne_assada', 'carne_crua', 'fruta_azulada', 'raiz_amarga'].includes(e.item.id) ? (
+                <button className="jg-mini-btn" onClick={() => agir((x) => x.alimentarCompanheiro(e.item.id))}>Alimentar companheiro</button>
+              ) : null}
               {e.item instanceof Equipamento ? <button className="jg-mini-btn" onClick={() => agir((x) => x.personagem.equipar(e.item.id))}>Equipar</button> : null}
             </div>
             {e.item.descricao ? <p className="jg-desc">{e.item.descricao}</p> : null}
@@ -618,6 +649,109 @@ function Mochila({ j, agir }: { j: Jornada; agir: Agir }) {
         ))}
       </section>
     </>
+  );
+}
+
+function MundoInterior({ j, agir }: { j: Jornada; agir: Agir }) {
+  const cena = j.cena!;
+  return (
+    <section className="jg-card jg-interior">
+      <p className="eyebrow">Mundo interior</p>
+      <p className="jg-desc">{cena.texto}</p>
+      <div className="jg-opcoes-cena">
+        {cena.opcoes.map((o, i) => (
+          <button key={i} onClick={() => agir((x) => x.responderCena(i))}>{o.texto}</button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Alma({ j, agir }: { j: Jornada; agir: Agir }) {
+  const p = j.personagem;
+  const a = p.armaDaAlma;
+  const hab = HABILIDADE_DA_ARMA[p.habilidadeEspecial.id];
+  const comp = p.companheiro;
+  const dadosComp = comp ? j.catalogo.criaturas.obter(comp.criaturaId) : undefined;
+  return (
+    <>
+      <section className="jg-card">
+        <p className="eyebrow">Arma da Alma</p>
+        {!a ? (
+          <>
+            <p className="jg-desc">
+              Aço de Alma surge onde a energia espiritual é abundante. Com {ACO_NECESSARIO} porções, saber forjar e um abrigo, a Forja Guiada
+              produz sempre a mesma coisa: uma espada neutra, selada, que só ganha forma verdadeira pela relação com o próprio espírito.
+            </p>
+            <p className="jg-desc jg-muted">Aço de Alma na mochila: {p.inventario.quantidade('aco_de_alma')}/{ACO_NECESSARIO}</p>
+            <button className="jg-mini-btn" onClick={() => agir((x) => x.forjarArmaDaAlma())}>Forjar <small>6h</small></button>
+          </>
+        ) : (
+          <>
+            <h2 className="jg-titulo">{a.nome ?? 'Espada selada'}</h2>
+            <p className="jg-desc">
+              {a.liberacao === 0 ? 'Selada · espada neutra' : `${a.liberacao === 1 ? 'Primeira Liberação' : 'Liberação Superior'} · ${a.forma ? NOMES_FORMA_ARMA[a.forma] : ''}`}
+              {' · '}maestria {Math.floor(a.maestria)}{a.uniaoDespertada ? ' · Modo União' : ''}
+            </p>
+            {a.liberacao > 0 ? <p className="jg-desc jg-efeito">{hab.nome}: {hab.descricao}</p> : null}
+            <div className="jg-acoes">
+              <button onClick={() => agir((x) => x.personagem.alternarArmaDaAlma())}>{p.armaEmpunhada ? 'Guardar a arma' : 'Empunhar'}</button>
+              {!a.nomePendente ? <button onClick={() => agir((x) => x.meditar())}>Meditar com a arma <small>2h</small></button> : null}
+            </div>
+            {a.nomePendente ? <NomeEspirito onNomear={(nome) => agir((x) => x.nomearArma(nome))} /> : null}
+            <p className="jg-muted">O espírito tem vontade própria. Ele não é uma ferramenta, e o que vocês constroem não aparece em números.</p>
+          </>
+        )}
+      </section>
+
+      <section className="jg-card">
+        <p className="eyebrow">Companheiro</p>
+        {comp && dadosComp ? (
+          <>
+            <h2 className="jg-titulo">{comp.apelido ?? dadosComp.nome}</h2>
+            <p className="jg-desc">{dadosComp.nome} · {NOMES_CONTRATO[comp.tipo]} · nível {comp.nivel}{comp.tipo === 'besta' ? ` · ${comp.saciedade <= 0 ? 'faminto' : comp.saciedade < 40 ? 'com fome' : 'alimentado'}` : ''}</p>
+            <NomeCompanheiro atual={comp.apelido ?? ''} onNomear={(n) => agir((x) => x.nomearCompanheiro(n))} />
+            <button className="jg-mini-btn" onClick={() => agir((x) => x.desfazerContrato())}>Desfazer contrato</button>
+          </>
+        ) : (
+          <p className="jg-muted">
+            Nenhum. Com o livro de vínculos, você pode propor contrato a bestas (com comida) e a espíritos (com mana) quando os encontrar.
+            Ninguém é obrigado a aceitar.
+          </p>
+        )}
+      </section>
+
+      {p.despertarPendente ? (
+        <section className="jg-card">
+          <p className="eyebrow">Despertar</p>
+          <p className="jg-desc">
+            Seu nível chegou a um marco. A provação do Despertar torna sua natureza mais pronunciada, mas pode falhar e ferir.
+            Chegue inteiro, alimentado e descansado.
+          </p>
+          <button className="jg-mini-btn" onClick={() => agir((x) => x.tentarDespertar())}>Tentar o Despertar <small>8h</small></button>
+        </section>
+      ) : null}
+    </>
+  );
+}
+
+function NomeEspirito({ onNomear }: { onNomear: (nome: string) => void }) {
+  const [nome, setNome] = useState('');
+  return (
+    <form className="jg-linha-form" onSubmit={(e) => { e.preventDefault(); onNomear(nome); }}>
+      <input value={nome} maxLength={30} placeholder="O nome que você ouviu" onChange={(e) => setNome(e.target.value)} aria-label="Nome do espírito" />
+      <button className="jg-mini-btn" disabled={nome.trim().length < 2}>Chamar</button>
+    </form>
+  );
+}
+
+function NomeCompanheiro({ atual, onNomear }: { atual: string; onNomear: (nome: string) => void }) {
+  const [nome, setNome] = useState(atual);
+  return (
+    <form className="jg-linha-form" onSubmit={(e) => { e.preventDefault(); onNomear(nome); }}>
+      <input value={nome} maxLength={24} placeholder="Dar um nome" onChange={(e) => setNome(e.target.value)} aria-label="Nome do companheiro" />
+      <button className="jg-mini-btn">Salvar</button>
+    </form>
   );
 }
 

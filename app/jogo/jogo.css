@@ -41,3 +41,4 @@
 .jg-abas-mini button{font-size:11px;padding:8px}
 .jg-ranking{list-style:none;margin:10px 0 0;padding:0}.jg-ranking li{display:grid;grid-template-columns:28px 1fr auto;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.jg-ranking li.voce{color:var(--gold)}.jg-pos{color:var(--muted)}
 .jg-conversa{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:360px;overflow-y:auto}.jg-conversa li{display:flex;flex-direction:column;align-self:flex-start;max-width:85%;background:#0a1520;border:1px solid var(--line);padding:6px 10px;font-size:14px}.jg-conversa li.minha{align-self:flex-end;border-color:var(--gold)}
+.jg-interior{border-color:var(--gold)}.jg-opcoes-cena{display:flex;flex-direction:column;gap:8px;margin-top:12px}.jg-opcoes-cena button{text-align:left;padding:12px;background:#0a1520;border:1px solid var(--line);color:var(--cream);font-size:14px}
