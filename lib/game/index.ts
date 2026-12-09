@@ -3,11 +3,13 @@
  * A interface e a persistência consomem estas classes; as regras moram só aqui.
  */
 export * from './afinidade';
+export * from './alma';
 export * from './atributos';
 export * from './batalha';
 export * from './calibracao';
 export * from './catalogo';
 export * from './combate';
+export * from './contratos';
 export * from './criatura';
 export * from './entidade';
 export * from './habilidades';

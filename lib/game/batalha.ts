@@ -4,6 +4,9 @@ import { calcularAtaque, chanceDeFuga } from './combate';
 import type { Criatura } from './criatura';
 import { calcularDanoMagico, planejarConjuracao, potenciaEfetiva } from './magia';
 import { CUSTO_FORMA, modificadoresForma, type Forma } from './racas';
+import { CUSTO_LIBERACAO, CUSTO_UNIAO, duracaoUniao, modificadoresLiberacao, modificadoresUniao } from './alma';
+import { fatorNivelCompanheiro, podeLutar, registrarVitoriaCompanheiro } from './contratos';
+import { Criatura as CriaturaClasse } from './criatura';
 import { TECNICA_TRANSFORMACAO } from './personagem';
 import { dividirRecompensa, valorBasePontos } from './perigo';
 import type { Personagem } from './personagem';
@@ -21,6 +24,10 @@ export type AcaoJogador =
   | { tipo: 'usarItem'; itemId: string }
   /** Manifesta uma forma racial (ou volta ao normal com forma null). */
   | { tipo: 'transformar'; forma: Forma | null }
+  /** Libera a Arma da Alma (ou a suprime de volta ao estado selado). */
+  | { tipo: 'liberar' }
+  /** Modo União com o espírito da arma. */
+  | { tipo: 'uniao' }
   | { tipo: 'fugir' };
 
 /** Tudo que acontece vira um evento. A UI só precisa ler o log para narrar a luta. */
@@ -43,6 +50,10 @@ export type EventoBatalha =
     }
   | { tipo: 'transformacao'; entidadeId: string; forma: Forma | null; forcada?: boolean }
   | { tipo: 'barreiraAbsorveu'; entidadeId: string; absorvido: number }
+  | { tipo: 'liberacao'; ativa: boolean; nivel: number; forcada?: boolean }
+  | { tipo: 'uniao'; ativa: boolean; forcada?: boolean }
+  | { tipo: 'companheiro'; alvoId: string; dano: number; critico: boolean; esquivou: boolean; semEfeito?: boolean }
+  | { tipo: 'companheiroSubiu'; nivel: number }
   | { tipo: 'observacao'; alvoId: string; analisada: boolean; xp: number }
   | { tipo: 'defesa'; entidadeId: string }
   | { tipo: 'habilidade'; entidadeId: string; habilidadeId: string; bonusAtaque: number }
@@ -62,6 +73,8 @@ export interface RecompensaBatalha {
   partesPerdidas: { itemId: string; quantidade: number }[];
   /** Ids dos modelos das criaturas derrotadas. */
   derrotadas: string[];
+  /** Novo nível do companheiro, se subiu. */
+  companheiroSubiu?: number;
 }
 
 export const XP_OBSERVACAO = 4;
@@ -84,6 +97,9 @@ export class Batalha {
   private revestido = false;
   private _forma: Forma | null = null;
   private escudo = 0;
+  private _liberada = false;
+  private _uniaoTurnos = 0;
+  private companheiroEntidade: CriaturaClasse | null = null;
   private readonly _log: EventoBatalha[] = [];
 
   constructor(
@@ -96,6 +112,15 @@ export class Batalha {
     if (!personagem.estaVivo()) throw new Error('Personagem derrotado não pode iniciar batalha.');
     this.personagem = personagem;
     this.criaturas = criaturas;
+    const comp = personagem.companheiro;
+    if (comp && podeLutar(comp)) {
+      const def = catalogo.criaturas.obter(comp.criaturaId);
+      if (def) {
+        const f = fatorNivelCompanheiro(comp.nivel);
+        const atributos = Object.fromEntries(Object.entries(def.atributos).map(([k, v]) => [k, Math.round((v ?? 0) * f)]));
+        this.companheiroEntidade = new CriaturaClasse({ ...def, atributos, nivel: def.nivel + comp.nivel - 1 }, 'companheiro');
+      }
+    }
   }
 
   get estado(): EstadoBatalha {
@@ -110,12 +135,28 @@ export class Batalha {
     return this._log;
   }
 
+  get temCompanheiro(): boolean {
+    return this.companheiroEntidade !== null;
+  }
+
   get comArmaConjurada(): boolean {
     return this.armaConjurada;
   }
 
   get forma(): Forma | null {
     return this._forma;
+  }
+
+  get liberada(): boolean {
+    return this._liberada;
+  }
+
+  get emUniao(): boolean {
+    return this._uniaoTurnos > 0;
+  }
+
+  get turnosUniao(): number {
+    return this._uniaoTurnos;
   }
 
   get escudoAtual(): number {
@@ -139,6 +180,8 @@ export class Batalha {
 
     this.acaoDoJogador(acao, eventos);
     this.verificarFim(eventos);
+    if (this._estado === 'em_andamento' && acao.tipo !== 'fugir') this.acaoDoCompanheiro(eventos);
+    this.verificarFim(eventos);
 
     if (this._estado === 'em_andamento') {
       for (const c of this.criaturasAtivas()) {
@@ -161,7 +204,8 @@ export class Batalha {
   }
 
   private estimular(atributo: AtributoBase, quantidade: number, eventos: EventoBatalha[]): void {
-    const subiu = this.personagem.registrarEstimulo(atributo, quantidade);
+    const responsivo = this._liberada && this.personagem.temHabilidade('corpo_adaptavel') ? 2 : 1;
+    const subiu = this.personagem.registrarEstimulo(atributo, quantidade * responsivo);
     if (subiu > 0) eventos.push({ tipo: 'atributoSubiu', atributo, quantidade: subiu });
   }
 
@@ -204,7 +248,8 @@ export class Batalha {
         if (!h.ativa) throw new Error('Sua Habilidade Especial não é usada como ação.');
         if (this.armaConjurada) throw new Error('A arma de mana já está conjurada.');
         if (!p.gastarMana(h.custoMana ?? 0)) throw new Error('Mana insuficiente.');
-        const bonus = Math.round(4 + p.habilidadeEspecial.nivel * 2 + p.habilidadeEspecial.maestria / 10);
+        const forja = this._liberada ? 2 : 1;
+        const bonus = Math.round((4 + this.nivelHabilidade() * 2 + p.habilidadeEspecial.maestria / 10) * forja);
         p.adicionarEfeito({ alvo: 'ataque', tipo: 'plano', valor: bonus, fonte: 'habilidade:armado' });
         this.armaConjurada = true;
         p.praticarHabilidadeEspecial(2);
@@ -227,6 +272,32 @@ export class Batalha {
         eventos.push({ tipo: 'transformacao', entidadeId: p.id, forma: acao.forma });
         return;
       }
+      case 'liberar': {
+        const a = p.armaDaAlma;
+        if (!a || !p.armaEmpunhada) throw new Error('Você precisa empunhar a Arma da Alma.');
+        if (this._liberada) {
+          this.definirLiberacao(false);
+          eventos.push({ tipo: 'liberacao', ativa: false, nivel: a.liberacao });
+          return;
+        }
+        if (a.liberacao === 0) throw new Error('A arma ainda está selada. O espírito precisa revelar o nome.');
+        if (p.manaAtual < CUSTO_LIBERACAO[a.liberacao]) throw new Error('Mana insuficiente para sustentar a liberação.');
+        this.definirLiberacao(true);
+        p.praticarArma(1.5);
+        eventos.push({ tipo: 'liberacao', ativa: true, nivel: a.liberacao });
+        return;
+      }
+      case 'uniao': {
+        const a = p.armaDaAlma;
+        if (!a || !a.uniaoDespertada) throw new Error('O Modo União ainda não está ao seu alcance.');
+        if (this._uniaoTurnos > 0) throw new Error('A União já está ativa.');
+        if (p.manaAtual < CUSTO_UNIAO * 2) throw new Error('Mana insuficiente para a União.');
+        this._uniaoTurnos = duracaoUniao(a.vinculo);
+        for (const m of modificadoresUniao(a.vinculo)) p.adicionarEfeito(m);
+        p.praticarArma(2);
+        eventos.push({ tipo: 'uniao', ativa: true });
+        return;
+      }
       case 'fugir': {
         const ativas = this.criaturasAtivas();
         const ninguemPersegue = ativas.every((c) => c.comportamento === 'presa' || c.comportamento === 'passiva');
@@ -240,6 +311,38 @@ export class Batalha {
     }
   }
 
+  private nivelHabilidade(): number {
+    return this.personagem.nivelHabilidadeEfetivo(this._forma !== null);
+  }
+
+  private definirLiberacao(ativa: boolean): void {
+    const p = this.personagem;
+    p.limparEfeitos('liberacao');
+    this._liberada = ativa;
+    if (ativa && p.armaDaAlma) {
+      for (const m of modificadoresLiberacao(p.armaDaAlma.liberacao, p.armaDaAlma.maestria, p.habilidadeEspecial.id)) p.adicionarEfeito(m);
+    }
+  }
+
+  private encerrarUniao(): void {
+    this.personagem.limparEfeitos('uniao');
+    this._uniaoTurnos = 0;
+  }
+
+  private acaoDoCompanheiro(eventos: EventoBatalha[]): void {
+    const c = this.companheiroEntidade;
+    const alvo = this.criaturasAtivas()[0];
+    if (!c || !alvo) return;
+    if (alvo.definicao.imaterial && !c.definicao.imaterial) {
+      eventos.push({ tipo: 'companheiro', alvoId: alvo.id, dano: 0, critico: false, esquivou: false, semEfeito: true });
+      return;
+    }
+    const r = calcularAtaque(c, alvo, this.rng);
+    const dano = alvo.receberDano(r.dano);
+    eventos.push({ tipo: 'companheiro', alvoId: alvo.id, dano, critico: r.critico, esquivou: r.esquivou });
+    if (!alvo.estaVivo()) eventos.push({ tipo: 'derrotado', entidadeId: alvo.id });
+  }
+
   private aplicarForma(forma: Forma | null): void {
     const p = this.personagem;
     if (this._forma) p.limparEfeitos(`forma:${this._forma}`);
@@ -251,16 +354,18 @@ export class Batalha {
     const p = this.personagem;
     const observada = this.observadas.has(alvo.id);
     // Golpes físicos não ferem seres imateriais; a arma de mana do Armado, sim.
-    if (alvo.definicao.imaterial && !this.armaConjurada && !this.revestido) {
+    const leitura = this._liberada && p.temHabilidade('analise');
+    if (alvo.definicao.imaterial && !this.armaConjurada && !this.revestido && !leitura && !this.emUniao) {
       eventos.push({ tipo: 'ataque', atacanteId: p.id, alvoId: alvo.id, dano: 0, critico: false, esquivou: false, imaterial: true });
       return;
     }
     const bonusCritico = observada && p.temPassiva('instinto_predatorio') ? BONUS_INSTINTO : 0;
     const multiplicadorDano =
-      observada && p.temHabilidade('analise') ? 1 + BONUS_PONTO_FRACO + (p.habilidadeEspecial.nivel - 1) * 0.05 : 1;
+      observada && p.temHabilidade('analise') ? 1 + BONUS_PONTO_FRACO * (leitura ? 2 : 1) + (this.nivelHabilidade() - 1) * 0.05 : 1;
     const r = calcularAtaque(p, alvo, this.rng, { bonusCritico, multiplicadorDano });
     const dano = alvo.receberDano(r.dano);
     if (p.conhece('golpe_preciso')) p.praticar('golpe_preciso', 0.5);
+    if (p.armaDaAlma && p.armaEmpunhada) p.praticarArma(0.5);
     eventos.push({ tipo: 'ataque', atacanteId: p.id, alvoId: alvo.id, dano, critico: r.critico, esquivou: r.esquivou });
     if (!alvo.estaVivo()) eventos.push({ tipo: 'derrotado', entidadeId: alvo.id });
   }
@@ -355,8 +460,23 @@ export class Batalha {
         eventos.push({ tipo: 'transformacao', entidadeId: p.id, forma: null, forcada: true });
       } else p.praticar(TECNICA_TRANSFORMACAO, 0.3);
     }
+    if (this._liberada && p.armaDaAlma) {
+      const custo = CUSTO_LIBERACAO[p.armaDaAlma.liberacao as 1 | 2];
+      if (!p.gastarMana(custo)) {
+        this.definirLiberacao(false);
+        eventos.push({ tipo: 'liberacao', ativa: false, nivel: p.armaDaAlma.liberacao, forcada: true });
+      } else p.praticarArma(0.3);
+    }
+    if (this._uniaoTurnos > 0) {
+      this._uniaoTurnos--;
+      if (this._uniaoTurnos === 0 || !p.gastarMana(CUSTO_UNIAO)) {
+        this.encerrarUniao();
+        eventos.push({ tipo: 'uniao', ativa: false, forcada: true });
+      }
+    }
     const base = p.statusFinais().recuperacaoMana;
-    p.restaurarMana(p.temHabilidade('folego_interior') ? base * 2 : base);
+    const ressonante = this._liberada && p.temHabilidade('folego_interior') ? 2 : 0;
+    p.restaurarMana((p.temHabilidade('folego_interior') ? base * 2 : base) + ressonante);
   }
 
   private verificarFim(eventos: EventoBatalha[]): void {
@@ -374,6 +494,8 @@ export class Batalha {
     this._forma = null;
     this.escudo = 0;
     this.revestido = false;
+    this._liberada = false;
+    this._uniaoTurnos = 0;
     eventos.push(estado === 'vitoria' ? { tipo: 'fim', estado, recompensa: this.entregarRecompensa() } : { tipo: 'fim', estado });
   }
 
@@ -393,6 +515,9 @@ export class Batalha {
       p.registrarDerrota(c.modeloId);
     }
     if (p.conhece('caca') && total.partes.length > 0) p.praticar('caca');
+    if (this.companheiroEntidade && p.companheiro && total.derrotadas.length > 0 && registrarVitoriaCompanheiro(p.companheiro)) {
+      total.companheiroSubiu = p.companheiro.nivel;
+    }
     p.ganharPontos(total.pontos);
     total.niveisGanhos = p.ganharXp(total.xp);
     for (const parte of total.partes) {

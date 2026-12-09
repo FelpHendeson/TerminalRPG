@@ -1,3 +1,4 @@
+import type { TipoContrato } from './contratos';
 import { calcularStatus, type Atributos } from './atributos';
 import { Entidade } from './entidade';
 import { type ClassePerigo } from './perigo';
@@ -66,6 +67,8 @@ export interface DadosCriatura {
   aceita?: string[];
   /** Itens que podem oferecer em troca. */
   trocas?: string[];
+  /** Pode firmar contrato (besta ou espiritual), por confiança e oferta. */
+  contrato?: TipoContrato;
   /** Existência espiritual sem corpo físico: golpes físicos não a ferem, magia sim. */
   imaterial?: boolean;
 }

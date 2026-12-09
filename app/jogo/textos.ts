@@ -37,6 +37,18 @@ export function textoEvento(ev: EventoBatalha, j: Jornada, catalogo: Catalogo): 
     case 'transformacao':
       if (!ev.forma) return ev.forcada ? 'Sem mana para sustentar a forma, seu corpo volta ao normal.' : 'Você deixa a forma e volta ao corpo comum.';
       return `${NOMES_FORMA[ev.forma]}: seu corpo espiritual se manifesta.`;
+    case 'liberacao':
+      if (!ev.ativa) return ev.forcada ? 'Sem mana, a arma volta ao estado selado.' : 'Você suprime a liberação; a arma volta a ser uma espada simples.';
+      return ev.nivel === 2 ? 'Liberação Superior: o espírito se materializa ao seu lado.' : 'Você chama a arma pelo nome. A forma verdadeira se manifesta.';
+    case 'uniao':
+      if (!ev.ativa) return 'A União se desfaz. Vocês voltam a ser dois.';
+      return 'Modo União: você e o espírito lutam como um só.';
+    case 'companheiro':
+      if (ev.semEfeito) return 'Seu companheiro ataca, mas o golpe atravessa algo imaterial.';
+      if (ev.esquivou) return 'Seu companheiro ataca, mas o alvo se esquiva.';
+      return `Seu companheiro ataca: ${ev.dano} de dano.${ev.critico ? ' Crítico!' : ''}`;
+    case 'companheiroSubiu':
+      return `Seu companheiro chegou ao nível ${ev.nivel}.`;
     case 'barreiraAbsorveu':
       return `A barreira absorve ${ev.absorvido} de dano.`;
     case 'defesa':
