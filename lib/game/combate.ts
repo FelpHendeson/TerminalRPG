@@ -13,13 +13,20 @@ export interface ResultadoAtaque {
  * Fórmula de dano de um ataque básico. Não altera ninguém, só calcula.
  * Ordem: esquiva do defensor, variação de 90% a 110%, crítico, redução pela metade da defesa. Dano mínimo 1.
  */
-export function calcularAtaque(atacante: Entidade, defensor: Entidade, rng: Rng): ResultadoAtaque {
+export interface OpcoesAtaque {
+  /** Soma na chance de crítico (ex.: Instinto Predatório). */
+  bonusCritico?: number;
+  /** Multiplica o dano final antes da defesa (ex.: ponto fraco revelado por Análise). */
+  multiplicadorDano?: number;
+}
+
+export function calcularAtaque(atacante: Entidade, defensor: Entidade, rng: Rng, opcoes: OpcoesAtaque = {}): ResultadoAtaque {
   const a = atacante.statusFinais();
   const d = defensor.statusFinais();
   if (chance(rng, d.esquiva)) return { dano: 0, critico: false, esquivou: true };
   const variacao = 0.9 + rng() * 0.2;
-  const critico = chance(rng, a.critico);
-  const bruto = a.ataque * variacao * (critico ? MULTIPLICADOR_CRITICO : 1);
+  const critico = chance(rng, a.critico + (opcoes.bonusCritico ?? 0));
+  const bruto = a.ataque * variacao * (critico ? MULTIPLICADOR_CRITICO : 1) * (opcoes.multiplicadorDano ?? 1);
   return { dano: Math.max(1, Math.round(bruto - d.defesa / 2)), critico, esquivou: false };
 }
 

@@ -21,6 +21,8 @@ export abstract class Entidade {
   protected atributosBase: Atributos;
   protected _vida: number;
   protected _mana: number;
+  /** Efeitos que duram até serem limpos (ex.: o fim de um combate). */
+  protected efeitosTemporarios: Modificador[] = [];
 
   constructor(dados: DadosEntidade) {
     this.id = dados.id;
@@ -49,7 +51,26 @@ export abstract class Entidade {
 
   /** Todos os modificadores ativos. Sobrescreva e chame super para acrescentar fontes novas. */
   modificadores(): Modificador[] {
-    return [];
+    return this.esgotado ? [...this.efeitosTemporarios, ...PENALIDADE_ESGOTAMENTO] : [...this.efeitosTemporarios];
+  }
+
+  /** Esgotamento (cânone): reserva de mana zerada causa fadiga e perda de desempenho. */
+  get esgotado(): boolean {
+    return this._mana <= 0;
+  }
+
+  adicionarEfeito(efeito: Modificador): void {
+    this.efeitosTemporarios.push(efeito);
+  }
+
+  efeitos(): readonly Modificador[] {
+    return this.efeitosTemporarios;
+  }
+
+  /** Remove os efeitos temporários (de uma fonte, ou todos). */
+  limparEfeitos(fonte?: string): void {
+    this.efeitosTemporarios = fonte ? this.efeitosTemporarios.filter((e) => e.fonte !== fonte) : [];
+    this.ajustarRecursos();
   }
 
   /** Atributos e status com todos os modificadores aplicados. */
@@ -74,6 +95,11 @@ export abstract class Entidade {
     const antes = this._vida;
     this._vida = Math.min(this.statusFinais().vidaMax, this._vida + Math.max(0, Math.floor(quantidade)));
     return this._vida - antes;
+  }
+
+  /** Volta à consciência com uma fração da vida máxima (desmaio, não morte). */
+  reanimar(fracaoVida: number): void {
+    this._vida = Math.max(1, Math.floor(this.statusFinais().vidaMax * fracaoVida));
   }
 
   restaurarMana(quantidade: number): number {
@@ -114,6 +140,11 @@ export abstract class Entidade {
     };
   }
 }
+
+export const PENALIDADE_ESGOTAMENTO: readonly Modificador[] = [
+  { alvo: 'ataque', tipo: 'percentual', valor: -0.2, fonte: 'esgotamento' },
+  { alvo: 'esquiva', tipo: 'percentual', valor: -0.5, fonte: 'esgotamento' },
+];
 
 export function limitar(valor: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, valor));

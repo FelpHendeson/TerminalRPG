@@ -1,5 +1,8 @@
 import { criarItem, type DadosItem, type Item } from './itens';
-import type { DadosInimigo } from './inimigo';
+import type { DadosCriatura } from './criatura';
+import type { DadosTecnica } from './habilidades';
+import type { DadosLivro } from './loja';
+import type { DadosMagia } from './magia';
 
 /** Registro genérico por id. Base para catálogos de itens, inimigos, locais e o que vier depois. */
 export class Registro<T extends { id: string }> {
@@ -37,16 +40,37 @@ export class Registro<T extends { id: string }> {
 /** Todas as definições estáticas do jogo. Os saves guardam só ids e resolvem aqui. */
 export class Catalogo {
   readonly itens: Registro<Item>;
-  readonly inimigos: Registro<DadosInimigo>;
+  readonly criaturas: Registro<DadosCriatura>;
+  readonly tecnicas: Registro<DadosTecnica>;
+  readonly magias: Registro<DadosMagia>;
+  readonly livros: Registro<DadosLivro>;
 
-  constructor(dados: { itens?: DadosItem[]; inimigos?: DadosInimigo[] } = {}) {
+  constructor(
+    dados: {
+      itens?: DadosItem[];
+      criaturas?: DadosCriatura[];
+      tecnicas?: DadosTecnica[];
+      magias?: DadosMagia[];
+      livros?: DadosLivro[];
+    } = {},
+  ) {
     this.itens = new Registro((dados.itens ?? []).map(criarItem));
-    this.inimigos = new Registro(dados.inimigos ?? []);
-    for (const inimigo of this.inimigos.todos()) {
-      for (const loot of inimigo.loot ?? []) {
-        if (!this.itens.possui(loot.itemId)) {
-          throw new Error(`Inimigo ${inimigo.id} tem loot com item inexistente: ${loot.itemId}`);
-        }
+    this.criaturas = new Registro(dados.criaturas ?? []);
+    this.tecnicas = new Registro(dados.tecnicas ?? []);
+    this.magias = new Registro(dados.magias ?? []);
+    this.livros = new Registro(dados.livros ?? []);
+
+    for (const c of this.criaturas.todos()) {
+      for (const parte of c.partes ?? []) {
+        if (!this.itens.possui(parte.itemId)) throw new Error(`Criatura ${c.id} tem parte com item inexistente: ${parte.itemId}`);
+      }
+    }
+    for (const m of this.magias.todos()) {
+      if (!this.tecnicas.possui(m.id)) throw new Error(`Magia ${m.id} precisa de uma técnica com o mesmo id.`);
+    }
+    for (const l of this.livros.todos()) {
+      for (const t of [...l.tecnicas, ...(l.requisitos ?? [])]) {
+        if (!this.tecnicas.possui(t)) throw new Error(`Livro ${l.id} cita técnica inexistente: ${t}`);
       }
     }
   }

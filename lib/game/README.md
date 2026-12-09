@@ -2,19 +2,29 @@
 
 Regras do RPG em TypeScript puro, sem React, Next ou Supabase. A interface e a persistência só consomem estas classes.
 
+Base de regras: a webnovel AURORUS (Bíblia v4.1 no Notion). Números de balanceamento são do jogo, não da novel.
+
 | Arquivo | O que tem |
 | --- | --- |
-| `atributos.ts` | Atributos base, status derivados, `Modificador` e `calcularStatus` |
-| `entidade.ts` | `Entidade`, base abstrata de tudo que luta (vida, mana, dano, cura) |
-| `personagem.ts` | `Personagem`: XP e níveis, pontos, ouro, equipamentos, inventário, viagem, save |
-| `inimigo.ts` | `Inimigo` (instância criada de um `DadosInimigo`), IA simples, recompensa e loot |
-| `itens.ts` | `Item`, `Equipamento`, `Consumivel`, `Material` e a fábrica `criarItem` |
-| `inventario.ts` | `Inventario` por espaços, com pilhas |
-| `local.ts` | `Local` (encontros, conexões) e `Mundo` (regras de viagem) |
-| `combate.ts` | Fórmulas puras: dano, crítico, esquiva, chance de fuga |
-| `batalha.ts` | `Batalha` por turnos com log de eventos |
-| `catalogo.ts` | `Registro<T>` e `Catalogo` com as definições estáticas (itens, inimigos) |
-| `rng.ts` | Sorte injetável (`rngComSemente`, `rngFixo` para testes) |
+| `atributos.ts` | Atributos base, status derivados (inclui vazão, controle e recuperação de mana), `Modificador` |
+| `racas.ts` | As 7 raças jogáveis da Fase 1: atributos iniciais, limites naturais, modificadores e passivas |
+| `afinidade.ts` | Elementos (Sombras = Trevas = Escuridão) e graus de afinidade |
+| `perigo.ts` | Classificação universal de perigo (10 classes) e valor-base em pontos |
+| `habilidades.ts` | Habilidades Especiais, técnicas e maestria |
+| `magia.ts` | Magias por aba, custo, vazão, Sobrecarga e Descontrole |
+| `loja.ts` | Livros da Loja do Sistema |
+| `calibracao.ts` | Questionário de calibração que sugere raça, afinidade e Habilidade Especial |
+| `entidade.ts` | `Entidade`, base de tudo que luta; efeitos temporários e Esgotamento |
+| `personagem.ts` | `Personagem` (transmigrador): estímulo de atributos, XP com trava de Despertar, pontos, técnicas, necessidades, bestiário |
+| `criatura.ts` | `Criatura`: origem, perigo, comportamento ecológico, partes aproveitáveis |
+| `itens.ts`, `inventario.ts` | Itens, consumíveis (saciar, hidratar, ferir) e inventário |
+| `local.ts` | `Local` (bioma, água, abrigo, populações finitas, coleta) e `Mundo` |
+| `combate.ts`, `batalha.ts` | Fórmulas e `Batalha` por turnos: atacar, conjurar, observar, defender, Habilidade Especial, item, fugir |
+| `jornada.ts` | `Jornada`: tempo, necessidades, exploração, encontros, descanso, treino, Guia de chegada e save |
+| `conteudo/aurorus.ts` | Conteúdo da Fase 1: região inicial, criaturas, itens, magias e livros |
+| `catalogo.ts`, `rng.ts`, `resultado.ts` | Registro de definições, sorte injetável, resultado de ações |
+
+Guardas do cânone que o código respeita: sem distribuição manual de atributos, sem loot mágico automático, pontos vêm do valor-base da criatura (inclusive flora), Bênção Elemental não se compra, o jogo não usa o protagonista nem a região reservada ao autor.
 
 ## Como crescer em cima disso
 

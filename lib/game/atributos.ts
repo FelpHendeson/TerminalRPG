@@ -1,12 +1,18 @@
 /**
- * Atributos base (distribuídos pelo jogador) e status derivados (calculados).
+ * Atributos base e status derivados (calculados).
+ * Em Aurorus não há distribuição manual: atributos sobem por estímulo (ver treino.ts), até o limite da raça.
  * Para adicionar um atributo ou status novo, inclua-o nas listas abaixo e na fórmula de calcularStatus.
  */
 export const ATRIBUTOS_BASE = ['forca', 'destreza', 'inteligencia', 'vitalidade'] as const;
 export type AtributoBase = (typeof ATRIBUTOS_BASE)[number];
 export type Atributos = Record<AtributoBase, number>;
 
-export const STATUS_DERIVADOS = ['vidaMax', 'manaMax', 'ataque', 'defesa', 'critico', 'esquiva'] as const;
+/**
+ * vazao: mana máxima que dá para liberar num turno sem Sobrecarga.
+ * controle: precisão na manipulação de mana; reduz a chance de Descontrole.
+ * recuperacaoMana: mana recuperada por turno de combate.
+ */
+export const STATUS_DERIVADOS = ['vidaMax', 'manaMax', 'ataque', 'defesa', 'critico', 'esquiva', 'vazao', 'controle', 'recuperacaoMana'] as const;
 export type StatusDerivado = (typeof STATUS_DERIVADOS)[number];
 export type StatusDerivados = Record<StatusDerivado, number>;
 
@@ -58,6 +64,9 @@ export function derivarStatus(atr: Atributos, nivel: number): StatusDerivados {
     defesa: atr.vitalidade + Math.floor(atr.forca / 2),
     critico: 0.05 + atr.destreza * 0.01,
     esquiva: 0.02 + atr.destreza * 0.005,
+    vazao: 6 + atr.inteligencia + Math.floor(nivel / 2),
+    controle: 2 + atr.inteligencia * 0.5 + atr.destreza * 0.25,
+    recuperacaoMana: 1 + atr.inteligencia * 0.2,
   };
 }
 
@@ -76,6 +85,9 @@ export function calcularStatus(base: Atributos, nivel: number, modificadores: re
   derivados.defesa = Math.max(0, Math.floor(derivados.defesa));
   derivados.critico = Math.min(LIMITE_CRITICO, Math.max(0, derivados.critico));
   derivados.esquiva = Math.min(LIMITE_ESQUIVA, Math.max(0, derivados.esquiva));
+  derivados.vazao = Math.max(1, Math.floor(derivados.vazao));
+  derivados.controle = Math.max(0, derivados.controle);
+  derivados.recuperacaoMana = Math.max(0, Math.floor(derivados.recuperacaoMana));
 
   return { ...atributos, ...derivados };
 }

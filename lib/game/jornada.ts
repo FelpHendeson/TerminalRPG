@@ -1,0 +1,643 @@
+import type { AtributoBase } from './atributos';
+import { Batalha, XP_OBSERVACAO, type AcaoJogador, type EventoBatalha } from './batalha';
+import type { Catalogo } from './catalogo';
+import { Criatura, type DadosCriatura } from './criatura';
+import type { Mundo } from './local';
+import { planejarConjuracao } from './magia';
+import { Personagem, type DadosPersonagemSalvos } from './personagem';
+import { falha, sucesso, type Resultado } from './resultado';
+import { chance, rngPadrao, type Rng } from './rng';
+
+/**
+ * Jornada: a sessão de jogo de um transmigrador. Orquestra tempo, necessidades, exploração,
+ * encontros, combate, descanso e treino sobre o Personagem e o Mundo.
+ * Tempo, valores de XP e taxas são parâmetros de jogo, não regras da novel.
+ */
+export const XP = {
+  explorar: 3,
+  coletar: 2,
+  abrigo: 15,
+  diaSobrevivido: 20,
+  livro: 5,
+  treino: 2,
+  fugaBemSucedida: 2,
+} as const;
+
+export const HORA_INICIAL = 14;
+export const INICIO_NOITE = 19;
+export const FIM_NOITE = 6;
+
+export interface Tempo {
+  dia: number;
+  hora: number;
+}
+
+export type TipoMensagem = 'sistema' | 'info' | 'sucesso' | 'perigo';
+
+export interface Mensagem {
+  id: number;
+  dia: number;
+  hora: number;
+  tipo: TipoMensagem;
+  texto: string;
+}
+
+/**
+ * Encontro fora de combate:
+ * - aviso: territorial que avisa antes de atacar;
+ * - percebido: predador notado antes da emboscada;
+ * - avistado: presa ou criatura passiva.
+ */
+export type FaseEncontro = 'aviso' | 'percebido' | 'avistado';
+
+export interface Encontro {
+  criaturaId: string;
+  fase: FaseEncontro;
+}
+
+/** Dicas do Guia de chegada (cânone): recomendações, não missões obrigatórias. */
+export interface Guia {
+  agua: boolean;
+  abrigo: boolean;
+  alimento: boolean;
+  evitouConfronto: boolean;
+  loja: boolean;
+}
+
+export interface JornadaSalva {
+  versao: 1;
+  personagem: DadosPersonagemSalvos;
+  tempo: Tempo;
+  populacoes: Record<string, Record<string, number>>;
+  abrigos: string[];
+  guia: Guia;
+  diasSobrevividos: number;
+  encontro: Encontro | null;
+  log: Mensagem[];
+  salvoEm: string;
+}
+
+const LIMITE_LOG = 80;
+
+export class Jornada {
+  readonly personagem: Personagem;
+  tempo: Tempo;
+  populacoes: Record<string, Record<string, number>>;
+  abrigos: string[];
+  guia: Guia;
+  diasSobrevividos: number;
+  encontro: Encontro | null = null;
+  batalha: Batalha | null = null;
+  log: Mensagem[] = [];
+  private proximoId = 1;
+
+  constructor(
+    personagem: Personagem,
+    readonly mundo: Mundo,
+    readonly catalogo: Catalogo,
+    private readonly rng: Rng = rngPadrao,
+    estado?: Omit<JornadaSalva, 'personagem' | 'versao' | 'salvoEm'>,
+  ) {
+    this.personagem = personagem;
+    this.tempo = estado?.tempo ?? { dia: 1, hora: HORA_INICIAL };
+    this.populacoes = estado?.populacoes ?? this.populacoesIniciais();
+    this.abrigos = estado?.abrigos ?? [];
+    this.guia = estado?.guia ?? { agua: false, abrigo: false, alimento: false, evitouConfronto: false, loja: false };
+    this.diasSobrevividos = estado?.diasSobrevividos ?? 0;
+    this.encontro = estado?.encontro ?? null;
+    this.log = estado?.log ?? [];
+    this.proximoId = this.log.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+  }
+
+  /** Começa uma jornada nova com as mensagens fundadoras e o Guia de chegada. */
+  static iniciar(personagem: Personagem, mundo: Mundo, catalogo: Catalogo, rng?: Rng): Jornada {
+    const j = new Jornada(personagem, mundo, catalogo, rng);
+    j.registrar('sistema', 'Seja bem-vindo, jogador. Você está em um novo mundo, Aurorus.');
+    j.registrar('sistema', 'Calibração concluída. Reconstrução física e espiritual estabilizada. Interface individual disponibilizada.');
+    j.registrar(
+      'sistema',
+      'Orientação inicial: sua localização apresenta riscos ambientais e biológicos. Localize uma fonte de água, encontre um abrigo antes do anoitecer, identifique fontes de alimento e evite confrontos desnecessários. Conhecimentos auxiliares estão disponíveis na Loja do Sistema.',
+    );
+    return j;
+  }
+
+  // ---------- Consultas ----------
+
+  get local() {
+    return this.mundo.exigir(this.personagem.localAtualId);
+  }
+
+  get noite(): boolean {
+    return this.tempo.hora >= INICIO_NOITE || this.tempo.hora < FIM_NOITE;
+  }
+
+  get temAbrigoAqui(): boolean {
+    return this.abrigos.includes(this.local.id);
+  }
+
+  /** Há uma situação que impede outras ações (encontro ou combate). */
+  get ocupado(): boolean {
+    return this.encontro !== null || (this.batalha !== null && this.batalha.estado === 'em_andamento');
+  }
+
+  populacao(localId: string, criaturaId: string): number {
+    return this.populacoes[localId]?.[criaturaId] ?? 0;
+  }
+
+  criaturaDoEncontro(): DadosCriatura | null {
+    return this.encontro ? this.catalogo.criaturas.exigir(this.encontro.criaturaId) : null;
+  }
+
+  // ---------- Log ----------
+
+  registrar(tipo: TipoMensagem, texto: string): void {
+    this.log.push({ id: this.proximoId++, dia: this.tempo.dia, hora: this.tempo.hora, tipo, texto });
+    if (this.log.length > LIMITE_LOG) this.log.splice(0, this.log.length - LIMITE_LOG);
+  }
+
+  private ganharXp(quantidade: number): void {
+    const niveis = this.personagem.ganharXp(quantidade);
+    if (niveis > 0) this.registrar('sucesso', `Nível ${this.personagem.nivel} alcançado.`);
+    if (this.personagem.despertarPendente) {
+      this.registrar('sistema', 'Marco atingido. O próximo nível exige concluir o Despertar.');
+    }
+  }
+
+  private estimular(atributo: AtributoBase, quantidade: number): void {
+    const subiu = this.personagem.registrarEstimulo(atributo, quantidade);
+    if (subiu > 0) this.registrar('sucesso', `${NOME_ATRIBUTO[atributo]} aumentou para ${this.personagem.atributos()[atributo]}.`);
+  }
+
+  // ---------- Tempo e necessidades ----------
+
+  /**
+   * Avança o relógio hora a hora: necessidades caem (devagar durante o sono), privação fere,
+   * populações se recuperam a cada novo dia.
+   */
+  passarTempo(horas: number, dormindo = false): void {
+    const p = this.personagem;
+    const sobrevivente = p.conhece('sobrevivencia_basica') ? 0.8 : 1;
+    for (let i = 0; i < horas && p.estaVivo(); i++) {
+      if (dormindo) {
+        p.alterarNecessidade('sede', -1.5 * sobrevivente);
+        p.alterarNecessidade('fome', -1 * sobrevivente);
+      } else {
+        p.alterarNecessidade('sede', -4 * sobrevivente);
+        p.alterarNecessidade('fome', -2.5 * sobrevivente);
+        p.alterarNecessidade('energia', -3);
+      }
+      const privacoes = (['fome', 'sede', 'energia'] as const).filter((n) => p.necessidades[n] <= 0).length;
+      if (privacoes > 0) p.receberDano(Math.ceil(p.statusFinais().vidaMax * 0.02 * privacoes));
+
+      this.tempo.hora++;
+      if (this.tempo.hora >= 24) {
+        this.tempo.hora = 0;
+        this.tempo.dia++;
+        this.novoDia();
+      }
+    }
+    if (!p.estaVivo()) this.desmaiar('privação');
+  }
+
+  private novoDia(): void {
+    for (const local of this.mundo.todos()) {
+      for (const pop of local.populacoes) {
+        const atual = this.populacao(local.id, pop.criaturaId);
+        (this.populacoes[local.id] ??= {})[pop.criaturaId] = Math.min(pop.maximo, atual + pop.recuperacaoPorDia);
+      }
+    }
+    this.diasSobrevividos++;
+    if (this.personagem.conhece('sobrevivencia_basica')) this.personagem.praticar('sobrevivencia_basica');
+    this.registrar('sucesso', `Dia ${this.tempo.dia}. Você sobreviveu a mais uma noite em Aurorus.`);
+    this.ganharXp(XP.diaSobrevivido);
+  }
+
+  private populacoesIniciais(): Record<string, Record<string, number>> {
+    const r: Record<string, Record<string, number>> = {};
+    for (const local of this.mundo.todos()) {
+      r[local.id] = {};
+      for (const pop of local.populacoes) r[local.id][pop.criaturaId] = pop.maximo;
+    }
+    return r;
+  }
+
+  /** Derrota: o personagem desmaia, acorda horas depois ferido e com uma lesão. Pontos não se perdem. */
+  private desmaiar(causa: 'combate' | 'privação'): void {
+    const p = this.personagem;
+    this.batalha = null;
+    this.encontro = null;
+    p.limparEfeitos();
+    p.lesionado = true;
+    p.reanimar(0.2);
+    p.alterarNecessidade('energia', 30);
+    p.alterarNecessidade('sede', Math.max(0, 25 - p.necessidades.sede));
+    p.alterarNecessidade('fome', Math.max(0, 25 - p.necessidades.fome));
+    this.tempo.hora += 6;
+    if (this.tempo.hora >= 24) {
+      this.tempo.hora -= 24;
+      this.tempo.dia++;
+      this.novoDia();
+    }
+    this.registrar(
+      'perigo',
+      causa === 'combate'
+        ? 'Você perdeu a consciência. Acorda horas depois, ferido e com uma lesão. Descansar num abrigo vai tratá-la.'
+        : 'O corpo cedeu à privação. Você acorda horas depois, fraco e com uma lesão. Água, comida e descanso são urgentes.',
+    );
+  }
+
+  private exigirLivre(): Resultado {
+    if (this.ocupado) return falha('Resolva a situação atual primeiro.');
+    if (!this.personagem.estaVivo()) return falha('Você está inconsciente.');
+    return sucesso;
+  }
+
+  // ---------- Exploração ----------
+
+  explorar(): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    this.passarTempo(2);
+    if (!this.personagem.estaVivo()) return sucesso;
+    this.estimular('vitalidade', 0.5);
+    this.estimular('destreza', 0.5);
+    if (this.tentarEncontro(1)) return sucesso;
+    this.ganharXp(XP.explorar);
+    if (chance(this.rng, 0.3)) {
+      const achado = this.local.sortearColeta(this.rng, (t) => this.personagem.conhece(t));
+      if (achado) {
+        this.receberItem(achado, 1);
+        return sucesso;
+      }
+    }
+    this.registrar('info', `Você explora ${this.local.nome.toLowerCase()} com cuidado. Nada chama sua atenção por enquanto.`);
+    return sucesso;
+  }
+
+  /** Sorteia um encontro no local atual. Retorna true se algo apareceu. */
+  private tentarEncontro(fator: number): boolean {
+    if (!chance(this.rng, fator)) return false;
+    const id = this.local.sortearEncontro(this.rng, (c) => this.populacao(this.local.id, c), this.noite);
+    if (!id) return false;
+    const c = this.catalogo.criaturas.exigir(id);
+    const conhecida = this.personagem.bestiario[id]?.observada;
+    const nome = conhecida ? c.nome : 'uma criatura desconhecida';
+    switch (c.comportamento) {
+      case 'predador': {
+        const percebe = this.personagem.temPassiva('sentidos_agucados') ? 0.6 : 0.3;
+        if (chance(this.rng, percebe)) {
+          this.encontro = { criaturaId: id, fase: 'percebido' };
+          this.registrar('perigo', `Seus sentidos alertam: ${nome} está à espreita, ainda sem atacar.`);
+        } else {
+          this.registrar('perigo', `Emboscada! ${capitalizar(nome)} salta sobre você.`);
+          this.iniciarBatalha(c);
+        }
+        return true;
+      }
+      case 'territorial':
+        this.encontro = { criaturaId: id, fase: 'aviso' };
+        this.registrar('perigo', `${capitalizar(nome)} bloqueia o caminho e dá sinais claros de que este território é dela.`);
+        return true;
+      default:
+        this.encontro = { criaturaId: id, fase: 'avistado' };
+        this.registrar('info', `Você avista ${nome} a alguns metros. Ela ainda não reagiu a você.`);
+        return true;
+    }
+  }
+
+  /** Responde a um encontro fora de combate. */
+  responderEncontro(resposta: 'observar' | 'atacar' | 'recuar'): Resultado {
+    if (!this.encontro) return falha('Não há nenhum encontro agora.');
+    const c = this.catalogo.criaturas.exigir(this.encontro.criaturaId);
+    const p = this.personagem;
+    switch (resposta) {
+      case 'observar': {
+        const analisa = p.temHabilidade('analise') || p.conhece('identificacao');
+        const r = p.registrarObservacao(c.id, analisa);
+        if (r.nova || r.novaAnalise) this.ganharXp(XP_OBSERVACAO * (p.temHabilidade('analise') ? 2 : 1) * 2);
+        if (p.temHabilidade('analise')) p.praticarHabilidadeEspecial();
+        if (p.conhece('identificacao')) p.praticar('identificacao');
+        this.registrar('info', analisa ? `Análise: ${c.nome}. ${c.descricao}` : `Você observa: ${c.nome}. ${c.descricao}`);
+        this.passarTempo(1);
+        if (this.encontro?.fase === 'percebido' && chance(this.rng, 0.5)) {
+          this.registrar('perigo', `${c.nome} percebe que foi notado e ataca.`);
+          this.encontro = null;
+          this.iniciarBatalha(c);
+        } else if (this.encontro?.fase === 'avistado' && chance(this.rng, 0.3)) {
+          this.registrar('info', `${c.nome} se afasta e some na vegetação.`);
+          this.encontro = null;
+        }
+        return sucesso;
+      }
+      case 'atacar': {
+        this.encontro = null;
+        if (c.inteligente) this.registrar('info', `${c.nome} demonstra inteligência. Lutar contra ela é uma escolha sua.`);
+        this.iniciarBatalha(c);
+        return sucesso;
+      }
+      case 'recuar': {
+        const fase = this.encontro.fase;
+        this.encontro = null;
+        if (fase === 'percebido' && !chance(this.rng, Math.min(0.9, 0.5 + p.statusFinais().destreza * 0.02))) {
+          this.registrar('perigo', `Você tenta se afastar, mas ${c.nome} avança.`);
+          this.iniciarBatalha(c);
+          return sucesso;
+        }
+        this.guia.evitouConfronto = true;
+        this.ganharXp(XP.fugaBemSucedida);
+        this.estimular('destreza', 0.5);
+        this.registrar('info', 'Você se afasta com cautela. Às vezes evitar vale mais que lutar.');
+        return sucesso;
+      }
+    }
+  }
+
+  // ---------- Combate ----------
+
+  private iniciarBatalha(dados: DadosCriatura): void {
+    this.batalha = new Batalha(this.personagem, [new Criatura(dados)], this.catalogo, this.rng);
+  }
+
+  /** Executa uma ação de combate e trata o fim (populações, desmaio). */
+  agirEmCombate(acao: AcaoJogador): Resultado & { eventos?: EventoBatalha[] } {
+    const b = this.batalha;
+    if (!b || b.estado !== 'em_andamento') return falha('Não há combate agora.');
+    let eventos: EventoBatalha[];
+    try {
+      eventos = b.executarTurno(acao);
+    } catch (e) {
+      return falha(e instanceof Error ? e.message : 'Ação inválida.');
+    }
+    if (b.estado !== 'em_andamento') this.finalizarBatalha(b);
+    return { ok: true, eventos };
+  }
+
+  private finalizarBatalha(b: Batalha): void {
+    const fim = b.log.find((e) => e.tipo === 'fim');
+    switch (b.estado) {
+      case 'vitoria': {
+        const r = fim && fim.tipo === 'fim' ? fim.recompensa : undefined;
+        for (const id of r?.derrotadas ?? []) {
+          const pops = (this.populacoes[this.local.id] ??= {});
+          pops[id] = Math.max(0, (pops[id] ?? 0) - 1);
+        }
+        if (r) {
+          const partes = r.partes.map((x) => `${x.quantidade}× ${this.catalogo.itens.exigir(x.itemId).nome}`).join(', ');
+          this.registrar('sucesso', `Vitória. +${r.xp} XP, +${r.pontos} pontos${partes ? `, partes: ${partes}` : ''}.`);
+          if (r.niveisGanhos > 0) this.registrar('sucesso', `Nível ${this.personagem.nivel} alcançado.`);
+        }
+        this.passarTempo(1);
+        break;
+      }
+      case 'fuga':
+        this.ganharXp(XP.fugaBemSucedida);
+        this.registrar('info', 'Você escapou.');
+        this.passarTempo(1);
+        break;
+      case 'dispersou':
+        this.registrar('info', 'A criatura fugiu.');
+        this.passarTempo(1);
+        break;
+      case 'derrota':
+        this.desmaiar('combate');
+        break;
+    }
+  }
+
+  /** Fecha a tela de combate já terminado. */
+  encerrarCombate(): void {
+    if (this.batalha && this.batalha.estado !== 'em_andamento') this.batalha = null;
+  }
+
+  // ---------- Sobrevivência ----------
+
+  beber(): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    if (!this.local.agua) return falha('Não há água potável aqui.');
+    this.personagem.alterarNecessidade('sede', 100);
+    this.passarTempo(1);
+    if (!this.guia.agua) {
+      this.guia.agua = true;
+      this.ganharXp(5);
+      this.registrar('sucesso', 'Fonte de água encontrada. Primeira recomendação do Guia cumprida.');
+    } else this.registrar('info', 'Você bebe até matar a sede.');
+    return sucesso;
+  }
+
+  coletar(): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    const p = this.personagem;
+    this.passarTempo(2);
+    if (!p.estaVivo()) return sucesso;
+    const tentativas = p.conhece('sobrevivencia_basica') ? 2 : 1;
+    let achou = false;
+    for (let i = 0; i < tentativas; i++) {
+      if (!chance(this.rng, 0.6)) continue;
+      const item = this.local.sortearColeta(this.rng, (t) => p.conhece(t));
+      if (!item) continue;
+      achou = true;
+      this.receberItem(item, 1);
+      // Flora também é vida: entra na regra universal de valor em pontos.
+      p.ganharPontos(1);
+    }
+    if (p.conhece('sobrevivencia_basica')) p.praticar('sobrevivencia_basica');
+    if (!achou) this.registrar('info', 'Você procura por um bom tempo, sem encontrar nada aproveitável.');
+    this.ganharXp(XP.coletar);
+    this.tentarEncontro(0.3);
+    return sucesso;
+  }
+
+  private receberItem(itemId: string, quantidade: number): void {
+    const item = this.catalogo.itens.exigir(itemId);
+    if (this.personagem.inventario.adicionar(item, quantidade)) this.registrar('sucesso', `Encontrado: ${item.nome}.`);
+    else this.registrar('info', `Você encontra ${item.nome}, mas não tem onde carregar.`);
+  }
+
+  comer(itemId: string): Resultado {
+    if (this.batalha?.estado === 'em_andamento') return falha('Use itens pelo combate.');
+    const r = this.personagem.usarItem(itemId);
+    if (!r.ok) return r;
+    const e = r.efeito!;
+    const nome = this.catalogo.itens.exigir(itemId).nome;
+    const partes: string[] = [];
+    if (e.saciar) partes.push('a fome diminui');
+    if (e.hidratar) partes.push('a sede diminui');
+    if (e.vidaCurada) partes.push(`+${e.vidaCurada} de vida`);
+    if (e.manaRestaurada) partes.push(`+${e.manaRestaurada} de mana`);
+    if (e.dano) partes.push(`você perde ${e.dano} de vida`);
+    this.registrar(e.dano ? 'perigo' : 'info', `${nome}: ${partes.join(', ') || 'nada acontece'}.`);
+    if (e.saciar && !this.guia.alimento) {
+      this.guia.alimento = true;
+      this.ganharXp(5);
+      this.registrar('sucesso', 'Alimento obtido. Recomendação do Guia cumprida.');
+    }
+    if (!this.personagem.estaVivo()) this.desmaiar('privação');
+    return sucesso;
+  }
+
+  podeMontarAbrigo(): boolean {
+    return !this.temAbrigoAqui && (this.local.abrigoNatural || this.personagem.conhece('abrigos'));
+  }
+
+  montarAbrigo(): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    if (this.temAbrigoAqui) return falha('Você já tem um abrigo aqui.');
+    if (!this.podeMontarAbrigo()) return falha('Não há abrigo natural aqui. Um livro de construção de abrigos ajudaria.');
+    this.passarTempo(3);
+    if (!this.personagem.estaVivo()) return sucesso;
+    this.abrigos.push(this.local.id);
+    if (this.personagem.conhece('abrigos')) this.personagem.praticar('abrigos', 2);
+    this.estimular('forca', 1);
+    this.ganharXp(XP.abrigo);
+    if (!this.guia.abrigo) {
+      this.guia.abrigo = true;
+      this.registrar('sucesso', 'Abrigo preparado. Recomendação do Guia cumprida.');
+    } else this.registrar('sucesso', 'Abrigo preparado.');
+    return sucesso;
+  }
+
+  /** Dorme 8 horas. No abrigo: descanso completo e lesão tratada. Ao relento: descanso parcial e risco. */
+  descansar(): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    const p = this.personagem;
+    const noAbrigo = this.temAbrigoAqui;
+    if (!noAbrigo && chance(this.rng, this.noite ? 0.35 : 0.15)) {
+      this.passarTempo(3, true);
+      if (!p.estaVivo()) return sucesso;
+      this.registrar('perigo', 'Algo se aproxima enquanto você dorme ao relento.');
+      if (this.tentarEncontro(1)) return sucesso;
+    }
+    this.passarTempo(8, true);
+    if (!p.estaVivo()) return sucesso;
+    const folego = p.temHabilidade('folego_interior') ? 1.25 : 1;
+    const max = p.statusFinais();
+    if (noAbrigo) {
+      p.alterarNecessidade('energia', 100);
+      p.curar(Math.ceil(max.vidaMax * 0.5));
+      p.restaurarMana(Math.ceil(max.manaMax * this.local.mana * folego));
+      if (p.lesionado) {
+        p.lesionado = false;
+        this.registrar('sucesso', 'A lesão foi tratada pelo descanso.');
+      }
+      this.registrar('info', 'Você dorme protegido e acorda descansado.');
+    } else {
+      p.alterarNecessidade('energia', 60 * folego);
+      p.curar(Math.ceil(max.vidaMax * 0.2));
+      p.restaurarMana(Math.ceil(max.manaMax * 0.5 * this.local.mana * folego));
+      this.registrar('info', 'Você dorme mal ao relento, mas recupera parte das forças.');
+    }
+    return sucesso;
+  }
+
+  /** Treino deliberado: 2 horas de esforço focado em um atributo. */
+  treinar(atributo: AtributoBase): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    const p = this.personagem;
+    if (p.necessidades.energia < 15) return falha('Você está exausto demais para treinar.');
+    this.passarTempo(2);
+    if (!p.estaVivo()) return sucesso;
+    p.alterarNecessidade('energia', -12);
+    if (p.atributos()[atributo] >= p.limiteAtributo(atributo)) {
+      this.registrar('info', `${NOME_ATRIBUTO[atributo]} está no limite natural da sua raça. Só um Despertar o elevaria.`);
+      return sucesso;
+    }
+    this.estimular(atributo, 3);
+    this.ganharXp(XP.treino);
+    this.registrar('info', `Você treina ${NOME_ATRIBUTO[atributo].toLowerCase()} por duas horas.`);
+    return sucesso;
+  }
+
+  /** Pratica uma magia conhecida fora de combate: gasta mana e sobe a maestria. */
+  praticarMagia(magiaId: string): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    const p = this.personagem;
+    if (!p.conhece(magiaId)) return falha('Você não conhece essa magia.');
+    const magia = this.catalogo.magias.exigir(magiaId);
+    const plano = planejarConjuracao(
+      { status: p.statusFinais(), afinidades: p.afinidades, maestria: p.maestriaDe(magiaId), passivas: p.passivas },
+      magia,
+    );
+    if (p.manaAtual < plano.custo) return falha('Mana insuficiente para praticar.');
+    p.gastarMana(plano.custo);
+    if (plano.danoSobrecarga > 0) p.receberDano(plano.danoSobrecarga);
+    const descontrole = chance(this.rng, plano.chanceDescontrole);
+    p.praticar(magiaId, descontrole ? 0.5 : 1.5);
+    this.estimular('inteligencia', 1.5);
+    this.passarTempo(1);
+    this.ganharXp(XP.treino);
+    this.registrar(
+      'info',
+      descontrole
+        ? `${magia.nome} sai do controle e se desfaz. Ainda assim, você aprende com o erro.`
+        : `Você pratica ${magia.nome}. Maestria: ${Math.floor(p.maestriaDe(magiaId))}.`,
+    );
+    return sucesso;
+  }
+
+  viajar(destinoId: string): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    const origem = this.local;
+    const r = this.personagem.viajarPara(this.mundo, destinoId);
+    if (!r.ok) return r;
+    const horas = Math.max(1, origem.horasViagem - (this.personagem.conhece('orientacao') ? 1 : 0));
+    if (this.personagem.conhece('orientacao')) this.personagem.praticar('orientacao');
+    this.passarTempo(horas);
+    if (!this.personagem.estaVivo()) return sucesso;
+    this.estimular('vitalidade', 0.5);
+    this.registrar('info', `Você chega a ${this.local.nome}. ${this.local.descricao}`);
+    this.tentarEncontro(0.4);
+    return sucesso;
+  }
+
+  comprarLivro(livroId: string): Resultado {
+    const livro = this.catalogo.livros.exigir(livroId);
+    const r = this.personagem.comprarLivro(livro);
+    if (!r.ok) return r;
+    this.guia.loja = true;
+    this.ganharXp(XP.livro);
+    this.registrar('sistema', `Conhecimento assimilado: ${livro.nome}. A prática é o que traz domínio.`);
+    return sucesso;
+  }
+
+  // ---------- Persistência ----------
+
+  toJSON(): JornadaSalva {
+    return {
+      versao: 1,
+      personagem: this.personagem.toJSON(),
+      tempo: { ...this.tempo },
+      populacoes: structuredClone(this.populacoes),
+      abrigos: [...this.abrigos],
+      guia: { ...this.guia },
+      diasSobrevividos: this.diasSobrevividos,
+      // Combate em andamento não é salvo: ao carregar, a criatura terá ido embora.
+      encontro: this.encontro ? { ...this.encontro } : null,
+      log: this.log.map((l) => ({ ...l })),
+      salvoEm: new Date().toISOString(),
+    };
+  }
+
+  static fromJSON(dados: JornadaSalva, mundo: Mundo, catalogo: Catalogo, rng?: Rng): Jornada {
+    if (dados.versao !== 1) throw new Error(`Versão de save desconhecida: ${dados.versao}`);
+    const personagem = Personagem.fromJSON(dados.personagem, catalogo.itens);
+    return new Jornada(personagem, mundo, catalogo, rng, dados);
+  }
+}
+
+export const NOME_ATRIBUTO: Record<AtributoBase, string> = {
+  forca: 'Força',
+  destreza: 'Destreza',
+  inteligencia: 'Inteligência',
+  vitalidade: 'Vitalidade',
+};
+
+function capitalizar(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
