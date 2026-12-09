@@ -12,6 +12,7 @@ import { criarCatalogoAurorus, criarMundoAurorus, LOCAL_INICIAL } from '../../li
 import { Calibracao, type EscolhaCalibracao } from './calibracao';
 import { Social } from './social';
 import { formatarHora, textoEvento } from './textos';
+import { abaDestacada, Tutorial, useTutorial } from './tutorial';
 
 type Aba = 'jornada' | 'status' | 'alma' | 'loja' | 'mochila' | 'oficios' | 'bestiario' | 'social';
 const ABAS: { id: Aba; nome: string }[] = [
@@ -38,6 +39,7 @@ export function Jogo({ userId, nomeConta }: { userId: string; nomeConta: string 
   const [carregado, setCarregado] = useState(false);
   const [, setVersao] = useState(0);
   const [aba, setAba] = useState<Aba>('jornada');
+  const tutorial = useTutorial(userId);
   const [aviso, setAviso] = useState('');
   const [eventosCombate, setEventosCombate] = useState<EventoBatalha[]>([]);
   const nuvemDisponivel = useRef(true);
@@ -156,6 +158,8 @@ export function Jogo({ userId, nomeConta }: { userId: string; nomeConta: string 
   const p = j.personagem;
   const s = p.statusFinais();
   const emCombate = j.batalha !== null;
+  const contextoTutorial = { j, aba, emCombate };
+  const destaque = tutorial.pronto ? abaDestacada(tutorial.estado, contextoTutorial) : null;
 
   return (
     <main className="jg-main">
@@ -187,9 +191,13 @@ export function Jogo({ userId, nomeConta }: { userId: string; nomeConta: string 
       {!emCombate ? (
         <nav className="jg-abas" aria-label="Interface do Sistema">
           {ABAS.map((a) => (
-            <button key={a.id} className={aba === a.id ? 'ativa' : ''} onClick={() => setAba(a.id)}>{a.nome}</button>
+            <button key={a.id} className={aba === a.id ? 'ativa' : destaque === a.id ? 'jg-destaque' : ''} onClick={() => setAba(a.id)}>{a.nome}</button>
           ))}
         </nav>
+      ) : null}
+
+      {tutorial.pronto ? (
+        <Tutorial estado={tutorial.estado} salvar={tutorial.salvar} contexto={contextoTutorial} irPara={setAba} />
       ) : null}
 
       {aviso ? <p className="notice error" role="alert">{aviso}</p> : null}

@@ -42,3 +42,14 @@
 .jg-ranking{list-style:none;margin:10px 0 0;padding:0}.jg-ranking li{display:grid;grid-template-columns:28px 1fr auto;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.jg-ranking li.voce{color:var(--gold)}.jg-pos{color:var(--muted)}
 .jg-conversa{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:360px;overflow-y:auto}.jg-conversa li{display:flex;flex-direction:column;align-self:flex-start;max-width:85%;background:#0a1520;border:1px solid var(--line);padding:6px 10px;font-size:14px}.jg-conversa li.minha{align-self:flex-end;border-color:var(--gold)}
 .jg-interior{border-color:var(--gold)}.jg-opcoes-cena{display:flex;flex-direction:column;gap:8px;margin-top:12px}.jg-opcoes-cena button{text-align:left;padding:12px;background:#0a1520;border:1px solid var(--line);color:var(--cream);font-size:14px}
+.jg-tutorial{border-color:var(--gold);border-left:3px solid var(--gold);background:#0d1a24}
+.jg-tutorial-rotulo{margin:0 0 4px;font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--gold)}
+.jg-tutorial-titulo{font-family:Georgia,serif;font-weight:400;font-size:17px;margin:0 0 4px;color:var(--cream)}
+.jg-tutorial-botoes{margin-top:10px}.jg-tutorial-ok{border-color:var(--gold);color:var(--cream)}
+.jg-tutorial-links{display:flex;gap:14px;justify-content:flex-end;margin:-4px 0}.jg-tutorial-links .subtle-link{background:none;border:0;margin:0;font-size:12px;cursor:pointer}
+.jg-abas button.jg-destaque{border-color:var(--gold);color:var(--cream);animation:jg-pulso 1.6s ease-in-out infinite}
+@keyframes jg-pulso{0%,100%{box-shadow:0 0 0 0 rgba(228,199,151,.0)}50%{box-shadow:0 0 0 3px rgba(228,199,151,.35)}}
+.jg-modal{position:fixed;inset:0;z-index:50;background:rgba(3,8,12,.78);display:flex;align-items:flex-start;justify-content:center;padding:24px 12px;overflow-y:auto}
+.jg-modal-corpo{width:100%;max-width:620px}.jg-manual{border-top:1px solid var(--line);padding:8px 0}.jg-manual summary{cursor:pointer;font-size:14px;color:#e4c797;padding:4px 0}
+@media (prefers-reduced-motion:reduce){.jg-abas button.jg-destaque{animation:none}}
+.jg-manual .jg-lista li{margin-bottom:6px}
