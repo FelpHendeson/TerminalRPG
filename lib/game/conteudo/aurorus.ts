@@ -6,6 +6,7 @@ import type { DadosItem } from '../itens';
 import { Mundo, type DadosLocal } from '../local';
 import type { DadosLivro } from '../loja';
 import type { DadosMagia } from '../magia';
+import type { DadosReceita } from '../oficios';
 
 /**
  * Conteúdo da Fase 1: uma região inicial original do jogo (não é a floresta ocidental do protagonista,
@@ -30,6 +31,16 @@ export const ITENS: DadosItem[] = [
   { id: 'galho_robusto', tipo: 'equipamento', nome: 'Galho robusto', slot: 'arma', descricao: 'Melhor que os punhos.', bonus: [{ alvo: 'ataque', tipo: 'plano', valor: 3 }] },
   { id: 'lasca_pedra', tipo: 'equipamento', nome: 'Lasca de pedra afiada', slot: 'arma', descricao: 'Corta, se você tiver cuidado.', bonus: [{ alvo: 'ataque', tipo: 'plano', valor: 5 }, { alvo: 'critico', tipo: 'plano', valor: 0.02 }] },
   { id: 'casca_protetora', tipo: 'equipamento', nome: 'Casca protetora', slot: 'peito', descricao: 'Casca grossa amarrada com fibras.', bonus: [{ alvo: 'defesa', tipo: 'plano', valor: 3 }] },
+  // Fase 2: resultados de ofícios
+  { id: 'carne_assada', tipo: 'consumivel', nome: 'Carne assada', descricao: 'Cozida no fogo do abrigo. Sacia e não faz mal.', efeitos: [{ tipo: 'saciar', valor: 45 }, { tipo: 'curarVida', valor: 6 }] },
+  { id: 'caldo_raizes', tipo: 'consumivel', nome: 'Caldo de raízes', descricao: 'Raízes e fruta fervidas. Mata fome e sede.', efeitos: [{ tipo: 'saciar', valor: 25 }, { tipo: 'hidratar', valor: 30 }] },
+  { id: 'couro_curtido', tipo: 'material', nome: 'Couro curtido', descricao: 'Couro tratado, macio e resistente.' },
+  { id: 'luvas_couro', tipo: 'equipamento', nome: 'Luvas de couro', slot: 'maos', descricao: 'Protegem as mãos e firmam a pegada.', bonus: [{ alvo: 'defesa', tipo: 'plano', valor: 2 }, { alvo: 'ataque', tipo: 'plano', valor: 1 }] },
+  { id: 'armadura_couro', tipo: 'equipamento', nome: 'Armadura de couro reforçada', slot: 'peito', descricao: 'Couro curtido sobre placas de casca.', bonus: [{ alvo: 'defesa', tipo: 'plano', valor: 7 }] },
+  { id: 'faca_presa', tipo: 'equipamento', nome: 'Faca de presa', slot: 'arma', descricao: 'Presa de lobo encaixada num cabo de galho.', bonus: [{ alvo: 'ataque', tipo: 'plano', valor: 7 }, { alvo: 'critico', tipo: 'plano', valor: 0.03 }] },
+  { id: 'lanca_cristal', tipo: 'equipamento', nome: 'Lança de ponta cristalina', slot: 'arma', nivelMinimo: 5, descricao: 'A lasca cristalina guarda um resto de mana na ponta.', bonus: [{ alvo: 'ataque', tipo: 'plano', valor: 11 }, { alvo: 'vazao', tipo: 'plano', valor: 1 }] },
+  { id: 'pocao_cura', tipo: 'consumivel', nome: 'Preparado cicatrizante', descricao: 'Ervas fixadas com seiva reativa. Fecha ferimentos depressa.', efeitos: [{ tipo: 'curarVida', valor: 45 }] },
+  { id: 'tonico_mana', tipo: 'consumivel', nome: 'Tônico de mana', descricao: 'Musgo luminoso concentrado. Enche a reserva de mana.', efeitos: [{ tipo: 'restaurarMana', valor: 35 }] },
 ];
 
 // ---------- Criaturas ----------
@@ -81,7 +92,9 @@ export const CRIATURAS: DadosCriatura[] = [
     id: 'goblin_batedor', nome: 'Goblin batedor', origem: 'emergente', perigo: 'comum', comportamento: 'territorial', nivel: 3, vida: 40, inteligente: true,
     descricao: 'Humanoide pequeno e adaptável, surgido com a chegada humana. Usa ferramentas e observa você tanto quanto você o observa.',
     atributos: { forca: 3, destreza: 6, inteligencia: 4, vitalidade: 3 }, xp: 22, pontoFraco: 'Recua quando se vê sozinho.',
-    partes: [],
+    partes: [], faccao: 'goblins_encosta',
+    aceita: ['carne_crua', 'couro_pequeno', 'fruta_azulada', 'carne_assada'],
+    trocas: ['lasca_pedra', 'erva_cicatrizante', 'galho_robusto', 'casca_protetora', 'seiva_reativa'],
   },
   {
     id: 'fogo_fatuo', nome: 'Espírito errante', origem: 'nativa_espiritual', perigo: 'comum', comportamento: 'passiva', nivel: 4, vida: 30, imaterial: true,
@@ -220,6 +233,15 @@ const PROJETEIS_ELEMENTAIS: Record<Elemento, string> = {
   terra: 'Projétil de Pedra', raio: 'Faísca Projetada', luz: 'Projétil de Luz', sombras: 'Projétil de Sombras',
 };
 
+const LANCAS_ELEMENTAIS: Record<Elemento, string> = {
+  fogo: 'Lança de Chamas', agua: 'Lança d’Água', gelo: 'Lança de Gelo', vento: 'Corte de Vento',
+  terra: 'Estaca de Pedra', raio: 'Lança de Raio', luz: 'Lança de Luz', sombras: 'Lança de Sombras',
+};
+const RAJADAS_ELEMENTAIS: Record<Elemento, string> = {
+  fogo: 'Rajada de Brasas', agua: 'Rajada de Gotas', gelo: 'Chuva de Estilhaços', vento: 'Rajada Cortante',
+  terra: 'Saraivada de Pedras', raio: 'Cadeia de Faíscas', luz: 'Feixes de Luz', sombras: 'Garras de Sombra',
+};
+
 export const MAGIAS: DadosMagia[] = [
   { id: 'liberacao_informe', nome: 'Liberação Informe', aba: 1, elemento: 'neutro', custo: 3, potencia: 4,
     descricao: 'Empurra mana bruta para fora do corpo. Pouco eficiente, mas é o primeiro passo.' },
@@ -228,6 +250,20 @@ export const MAGIAS: DadosMagia[] = [
   ...ELEMENTOS.map((e) => ({
     id: `projetil_${e}`, nome: PROJETEIS_ELEMENTAIS[e], aba: 1, elemento: e, custo: 8, potencia: 13,
     descricao: `Projétil com propriedade elemental inicial: ${NOMES_ELEMENTO[e].toLowerCase()}.`,
+  })),
+  // Aba 2: modelagem mais complexa
+  { id: 'revestimento_mana', nome: 'Revestimento de Mana', aba: 2, elemento: 'neutro', custo: 10, potencia: 10, efeito: 'revestimento',
+    descricao: 'Envolve o corpo em mana até o fim da luta: golpes mais fortes, capazes de tocar seres imateriais.' },
+  { id: 'barreira_mana', nome: 'Barreira de Mana', aba: 2, elemento: 'neutro', custo: 10, potencia: 10, efeito: 'barreira',
+    descricao: 'Uma camada de mana que absorve dano até se romper.' },
+  ...ELEMENTOS.map((e) => ({
+    id: `lanca_${e}`, nome: LANCAS_ELEMENTAIS[e], aba: 2, elemento: e, custo: 14, potencia: 24,
+    descricao: `Forma alongada e densa, com propriedade de ${NOMES_ELEMENTO[e].toLowerCase()}. Mais dano, mais vazão exigida.`,
+  })),
+  // Aba 3: múltiplas projeções controladas
+  ...ELEMENTOS.map((e) => ({
+    id: `rajada_${e}`, nome: RAJADAS_ELEMENTAIS[e], aba: 3, elemento: e, custo: 24, potencia: 12, efeito: 'rajada' as const, golpes: 3,
+    descricao: `Três projeções de ${NOMES_ELEMENTO[e].toLowerCase()} em sequência. Exige controle para não se desfazer.`,
   })),
 ];
 
@@ -239,6 +275,11 @@ export const TECNICAS: DadosTecnica[] = [
   { id: 'orientacao', nome: 'Orientação', categoria: 'sobrevivencia', descricao: 'Viagens levam uma hora a menos.' },
   { id: 'golpe_preciso', nome: 'Golpe preciso', categoria: 'combate', descricao: 'Mais chance de crítico, crescendo com a maestria.' },
   { id: 'guarda', nome: 'Guarda', categoria: 'combate', descricao: 'Defender reduz 65% do dano em vez de 50%.' },
+  { id: 'transformacao', nome: 'Transformação racial', categoria: 'racial', descricao: 'Manifestar o corpo espiritual. A maestria abre caminho para a evolução racial.' },
+  { id: 'culinaria', nome: 'Culinária de acampamento', categoria: 'oficio', descricao: 'Cozinhar o que se caça e coleta, num abrigo com fogo.' },
+  { id: 'curtimento', nome: 'Curtimento', categoria: 'oficio', descricao: 'Tratar couro e costurar proteções simples.' },
+  { id: 'forja_primitiva', nome: 'Forja primitiva', categoria: 'oficio', descricao: 'Transformar presas, pedras e cristais em armas.' },
+  { id: 'alquimia_basica', nome: 'Alquimia básica', categoria: 'oficio', descricao: 'Fixar propriedades de ervas e musgos com seiva reativa.' },
   ...MAGIAS.map((m) => ({ id: m.id, nome: m.nome, categoria: 'magia' as const, descricao: m.descricao })),
 ];
 
@@ -262,10 +303,53 @@ export const LIVROS: DadosLivro[] = [
     descricao: `Converter mana modelada em ${NOMES_ELEMENTO[e].toLowerCase()}. Exige saber modelar um projétil.`,
     tecnicas: [`projetil_${e}`], requisitos: ['projetil_mana'],
   })),
+  { id: 'livro_modelagem', nome: 'Modelagem de Mana: Revestir e Proteger', categoria: 'magia', aba: 2, preco: 45, nivelMinimo: 4,
+    descricao: 'Segunda aba. Manter mana modelada junto ao corpo, como revestimento ou barreira.',
+    tecnicas: ['revestimento_mana', 'barreira_mana'], requisitos: ['projetil_mana'] },
+  ...ELEMENTOS.map((e) => ({
+    id: `livro_lanca_${e}`, nome: `Formas Densas: ${NOMES_ELEMENTO[e]}`, categoria: 'magia' as const, aba: 2, preco: 60, nivelMinimo: 5,
+    descricao: `Segunda aba. Condensar ${NOMES_ELEMENTO[e].toLowerCase()} em formas alongadas e penetrantes.`,
+    tecnicas: [`lanca_${e}`], requisitos: [`projetil_${e}`],
+  })),
+  ...ELEMENTOS.map((e) => ({
+    id: `livro_rajada_${e}`, nome: `Projeções Múltiplas: ${NOMES_ELEMENTO[e]}`, categoria: 'magia' as const, aba: 3, preco: 130, nivelMinimo: 10,
+    descricao: `Terceira aba. Dividir a conjuração de ${NOMES_ELEMENTO[e].toLowerCase()} em várias projeções controladas.`,
+    tecnicas: [`rajada_${e}`], requisitos: [`lanca_${e}`],
+  })),
+  { id: 'livro_culinaria', nome: 'Culinária de Acampamento', categoria: 'oficios', preco: 10,
+    descricao: 'Assar, ferver e conservar com o que a mata oferece.', tecnicas: ['culinaria'] },
+  { id: 'livro_curtimento', nome: 'Curtimento e Costura', categoria: 'oficios', preco: 18,
+    descricao: 'Tratar couro e montar proteções simples.', tecnicas: ['curtimento'], requisitos: ['caca'] },
+  { id: 'livro_forja', nome: 'Forja Primitiva', categoria: 'oficios', preco: 22,
+    descricao: 'Encaixar presas, lascas e cristais em armas funcionais.', tecnicas: ['forja_primitiva'] },
+  { id: 'livro_alquimia', nome: 'Alquimia Básica', categoria: 'oficios', preco: 28,
+    descricao: 'Fixar as propriedades de ervas e musgos em preparados.', tecnicas: ['alquimia_basica'], requisitos: ['identificacao'] },
+];
+
+export const RECEITAS: DadosReceita[] = [
+  { id: 'r_carne_assada', nome: 'Carne assada', oficio: 'culinaria', tecnica: 'culinaria', horas: 1, exigeAbrigo: true,
+    ingredientes: [{ itemId: 'carne_crua', quantidade: 1 }], resultado: { itemId: 'carne_assada', quantidade: 1 } },
+  { id: 'r_caldo_raizes', nome: 'Caldo de raízes', oficio: 'culinaria', tecnica: 'culinaria', horas: 1, exigeAbrigo: true,
+    ingredientes: [{ itemId: 'raiz_amarga', quantidade: 2 }, { itemId: 'fruta_azulada', quantidade: 1 }], resultado: { itemId: 'caldo_raizes', quantidade: 1 } },
+  { id: 'r_couro_curtido', nome: 'Couro curtido', oficio: 'curtimento', tecnica: 'curtimento', horas: 3,
+    ingredientes: [{ itemId: 'couro_pequeno', quantidade: 2 }], resultado: { itemId: 'couro_curtido', quantidade: 1 } },
+  { id: 'r_luvas_couro', nome: 'Luvas de couro', oficio: 'curtimento', tecnica: 'curtimento', horas: 2,
+    ingredientes: [{ itemId: 'couro_curtido', quantidade: 1 }], resultado: { itemId: 'luvas_couro', quantidade: 1 } },
+  { id: 'r_armadura_couro', nome: 'Armadura de couro reforçada', oficio: 'curtimento', tecnica: 'curtimento', horas: 4, maestriaMinima: 10,
+    ingredientes: [{ itemId: 'couro_curtido', quantidade: 3 }, { itemId: 'casca_protetora', quantidade: 1 }], resultado: { itemId: 'armadura_couro', quantidade: 1 } },
+  { id: 'r_faca_presa', nome: 'Faca de presa', oficio: 'forja', tecnica: 'forja_primitiva', horas: 2,
+    ingredientes: [{ itemId: 'presa_lobo', quantidade: 1 }, { itemId: 'galho_robusto', quantidade: 1 }], resultado: { itemId: 'faca_presa', quantidade: 1 } },
+  { id: 'r_lanca_cristal', nome: 'Lança de ponta cristalina', oficio: 'forja', tecnica: 'forja_primitiva', horas: 3, maestriaMinima: 10,
+    ingredientes: [{ itemId: 'cristal_javali', quantidade: 1 }, { itemId: 'galho_robusto', quantidade: 1 }, { itemId: 'lasca_pedra', quantidade: 1 }],
+    resultado: { itemId: 'lanca_cristal', quantidade: 1 } },
+  { id: 'r_pocao_cura', nome: 'Preparado cicatrizante', oficio: 'alquimia', tecnica: 'alquimia_basica', horas: 2, exigeAbrigo: true,
+    ingredientes: [{ itemId: 'erva_cicatrizante', quantidade: 2 }, { itemId: 'seiva_reativa', quantidade: 1 }], resultado: { itemId: 'pocao_cura', quantidade: 1 } },
+  { id: 'r_tonico_mana', nome: 'Tônico de mana', oficio: 'alquimia', tecnica: 'alquimia_basica', horas: 2, exigeAbrigo: true,
+    ingredientes: [{ itemId: 'musgo_luminoso', quantidade: 2 }, { itemId: 'seiva_reativa', quantidade: 1 }], resultado: { itemId: 'tonico_mana', quantidade: 1 } },
 ];
 
 export function criarCatalogoAurorus(): Catalogo {
-  return new Catalogo({ itens: ITENS, criaturas: CRIATURAS, tecnicas: TECNICAS, magias: MAGIAS, livros: LIVROS });
+  return new Catalogo({ itens: ITENS, criaturas: CRIATURAS, tecnicas: TECNICAS, magias: MAGIAS, livros: LIVROS, receitas: RECEITAS });
 }
 
 export function criarMundoAurorus(): Mundo {

@@ -129,3 +129,82 @@ export function obterRaca(id: string): DadosRaca {
   if (!raca) throw new Error(`Raça desconhecida: ${id}`);
   return raca;
 }
+
+// ---------- Transformação e evolução racial (Fase 2) ----------
+
+/**
+ * Formas raciais (cânone, fonte 02): manifestação parcial, híbrida ou completa do corpo espiritual.
+ * Cada evolução racial libera uma forma mais completa. Humanos não têm formas raciais
+ * (a prerrogativa deles é a transmutação, que fica para depois).
+ */
+export const FORMAS = ['parcial', 'hibrida', 'verdadeira'] as const;
+export type Forma = (typeof FORMAS)[number];
+
+export const NOMES_FORMA: Record<Forma, string> = { parcial: 'Forma parcial', hibrida: 'Forma híbrida', verdadeira: 'Forma verdadeira' };
+
+/** Evolução racial mínima para cada forma. */
+export const EVOLUCAO_PARA_FORMA: Record<Forma, number> = { parcial: 0, hibrida: 1, verdadeira: 2 };
+
+/** Mana por turno para sustentar cada forma. */
+export const CUSTO_FORMA: Record<Forma, number> = { parcial: 2, hibrida: 4, verdadeira: 7 };
+
+export const INTENSIDADE_FORMA: Record<Forma, number> = { parcial: 1, hibrida: 2, verdadeira: 3.5 };
+
+/** Bônus de cada categoria por "unidade" de forma; multiplicado pela intensidade da forma. */
+const BONUS_FORMA: Record<Exclude<CategoriaRacial, 'humano'>, Omit<Modificador, 'fonte'>[]> = {
+  homem_fera: [
+    { alvo: 'ataque', tipo: 'percentual', valor: 0.1 },
+    { alvo: 'esquiva', tipo: 'plano', valor: 0.02 },
+  ],
+  anjo: [
+    { alvo: 'defesa', tipo: 'percentual', valor: 0.1 },
+    { alvo: 'vidaMax', tipo: 'percentual', valor: 0.05 },
+  ],
+  demonio: [
+    { alvo: 'ataque', tipo: 'percentual', valor: 0.08 },
+    { alvo: 'controle', tipo: 'plano', valor: 1 },
+  ],
+  elfo: [
+    { alvo: 'controle', tipo: 'plano', valor: 1.5 },
+    { alvo: 'esquiva', tipo: 'plano', valor: 0.02 },
+  ],
+  dragao: [
+    { alvo: 'defesa', tipo: 'percentual', valor: 0.12 },
+    { alvo: 'ataque', tipo: 'percentual', valor: 0.06 },
+  ],
+};
+
+export function temFormas(raca: DadosRaca): boolean {
+  return raca.categoria !== 'humano';
+}
+
+export function modificadoresForma(raca: DadosRaca, forma: Forma): Modificador[] {
+  if (raca.categoria === 'humano') return [];
+  return BONUS_FORMA[raca.categoria].map((m) => ({ ...m, valor: m.valor * INTENSIDADE_FORMA[forma], fonte: `forma:${forma}` }));
+}
+
+/** Requisitos para a próxima evolução racial: nível e maestria da transformação (ou de técnicas, para humanos). */
+export function requisitoEvolucaoRacial(evolucaoAtual: number): { nivel: number; maestria: number } {
+  return { nivel: 8 * (evolucaoAtual + 1), maestria: 15 * (evolucaoAtual + 1) };
+}
+
+/** Cada evolução racial aproxima o corpo do corpo espiritual: limites naturais +8% por evolução. */
+export const AUMENTO_LIMITE_POR_EVOLUCAO = 0.08;
+export const EVOLUCAO_RACIAL_MAXIMA_FASE = 3;
+
+/** Nome da variante quando a alma reflete o elemento da Bênção (ex.: Lobo das Sombras). Exemplos do cânone. */
+const ADJETIVO_ELEMENTO: Record<string, string> = {
+  fogo: 'Ígneo', agua: 'das Águas', gelo: 'Glacial', vento: 'da Tempestade de Vento', terra: 'Rochoso',
+  raio: 'dos Raios', luz: 'Solar', sombras: 'das Sombras',
+};
+const BASE_VARIANTE: Record<string, string> = {
+  humano: 'Humano Elemental de', lobisomem: 'Lobo', vampiro: 'Vampiro', elfo: 'Elfo', anjo: 'Anjo', demonio: 'Demônio', dragao: 'Dragão',
+};
+
+export function nomeVariante(racaId: string, elemento: string): string {
+  if (racaId === 'humano') {
+    const nomes: Record<string, string> = { fogo: 'Fogo', agua: 'Água', gelo: 'Gelo', vento: 'Vento', terra: 'Terra', raio: 'Raio', luz: 'Luz', sombras: 'Sombras' };
+    return `Humano Elemental de ${nomes[elemento]}`;
+  }
+  return `${BASE_VARIANTE[racaId] ?? racaId} ${ADJETIVO_ELEMENTO[elemento] ?? ''}`.trim();
+}

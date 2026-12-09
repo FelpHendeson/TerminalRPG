@@ -1,4 +1,4 @@
-import { NOME_ATRIBUTO, type Catalogo, type EventoBatalha, type Jornada } from '../../lib/game';
+import { NOME_ATRIBUTO, NOMES_FORMA, type Catalogo, type EventoBatalha, type Jornada } from '../../lib/game';
 
 /** Narra um evento de combate em uma frase. */
 export function textoEvento(ev: EventoBatalha, j: Jornada, catalogo: Catalogo): string {
@@ -25,12 +25,20 @@ export function textoEvento(ev: EventoBatalha, j: Jornada, catalogo: Catalogo): 
         ev.sobrecarga ? `Sobrecarga: você perde ${ev.sobrecarga} de vida.` : '',
       ].filter(Boolean).join(' ');
       if (ev.descontrole) return `${m} sai do controle e se desfaz (−${ev.custo} mana). ${extras}`.trim();
+      if (ev.revestimento) return `${m}: a mana envolve seu corpo (+${ev.revestimento} de ataque) (−${ev.custo} mana). ${extras}`.trim();
+      if (ev.barreira) return `${m}: uma barreira de ${ev.barreira} se forma ao seu redor (−${ev.custo} mana). ${extras}`.trim();
+      if (ev.golpes) return `${m}: ${ev.golpes} projeções somam ${ev.dano} de dano (−${ev.custo} mana). ${extras}`.trim();
       return `${m} atinge o alvo: ${ev.dano} de dano (−${ev.custo} mana). ${extras}`.trim();
     }
     case 'observacao':
       return ev.analisada
         ? `Você analisa a criatura com atenção${ev.xp ? ` (+${ev.xp} XP)` : ''}. Ponto fraco revelado.`
         : `Você observa os movimentos da criatura${ev.xp ? ` (+${ev.xp} XP)` : ''}.`;
+    case 'transformacao':
+      if (!ev.forma) return ev.forcada ? 'Sem mana para sustentar a forma, seu corpo volta ao normal.' : 'Você deixa a forma e volta ao corpo comum.';
+      return `${NOMES_FORMA[ev.forma]}: seu corpo espiritual se manifesta.`;
+    case 'barreiraAbsorveu':
+      return `A barreira absorve ${ev.absorvido} de dano.`;
     case 'defesa':
       return 'Você assume uma postura defensiva.';
     case 'habilidade':

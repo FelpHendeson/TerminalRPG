@@ -3,6 +3,7 @@ import type { DadosCriatura } from './criatura';
 import type { DadosTecnica } from './habilidades';
 import type { DadosLivro } from './loja';
 import type { DadosMagia } from './magia';
+import type { DadosReceita } from './oficios';
 
 /** Registro genérico por id. Base para catálogos de itens, inimigos, locais e o que vier depois. */
 export class Registro<T extends { id: string }> {
@@ -44,6 +45,7 @@ export class Catalogo {
   readonly tecnicas: Registro<DadosTecnica>;
   readonly magias: Registro<DadosMagia>;
   readonly livros: Registro<DadosLivro>;
+  readonly receitas: Registro<DadosReceita>;
 
   constructor(
     dados: {
@@ -52,6 +54,7 @@ export class Catalogo {
       tecnicas?: DadosTecnica[];
       magias?: DadosMagia[];
       livros?: DadosLivro[];
+      receitas?: DadosReceita[];
     } = {},
   ) {
     this.itens = new Registro((dados.itens ?? []).map(criarItem));
@@ -59,10 +62,22 @@ export class Catalogo {
     this.tecnicas = new Registro(dados.tecnicas ?? []);
     this.magias = new Registro(dados.magias ?? []);
     this.livros = new Registro(dados.livros ?? []);
+    this.receitas = new Registro(dados.receitas ?? []);
 
     for (const c of this.criaturas.todos()) {
       for (const parte of c.partes ?? []) {
         if (!this.itens.possui(parte.itemId)) throw new Error(`Criatura ${c.id} tem parte com item inexistente: ${parte.itemId}`);
+      }
+    }
+    for (const c of this.criaturas.todos()) {
+      for (const id of [...(c.aceita ?? []), ...(c.trocas ?? [])]) {
+        if (!this.itens.possui(id)) throw new Error(`Criatura ${c.id} cita item inexistente: ${id}`);
+      }
+    }
+    for (const r of this.receitas.todos()) {
+      if (!this.tecnicas.possui(r.tecnica)) throw new Error(`Receita ${r.id} cita técnica inexistente: ${r.tecnica}`);
+      for (const q of [...r.ingredientes, r.resultado]) {
+        if (!this.itens.possui(q.itemId)) throw new Error(`Receita ${r.id} cita item inexistente: ${q.itemId}`);
       }
     }
     for (const m of this.magias.todos()) {

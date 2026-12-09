@@ -1,5 +1,5 @@
 import { criarAtributos, type AtributoBase, type Atributos, type Modificador } from './atributos';
-import type { Afinidades } from './afinidade';
+import type { Afinidades, Elemento, ElementoOuNeutro } from './afinidade';
 import type { Registro } from './catalogo';
 import { Entidade, type DadosEntidade } from './entidade';
 import { ganhoMaestria, obterHabilidadeEspecial, type DadosHabilidadeEspecial, type EfeitoHabilidadeEspecial } from './habilidades';
@@ -7,7 +7,20 @@ import { Inventario, type DadosInventario } from './inventario';
 import { Consumivel, Equipamento, SLOTS_EQUIPAMENTO, type Item, type ResultadoUso, type SlotEquipamento } from './itens';
 import type { Mundo } from './local';
 import type { DadosLivro } from './loja';
-import { obterRaca, type DadosRaca, type PassivaRacial } from './racas';
+import type { Conjurador, DadosMagia } from './magia';
+import {
+  AUMENTO_LIMITE_POR_EVOLUCAO,
+  EVOLUCAO_PARA_FORMA,
+  EVOLUCAO_RACIAL_MAXIMA_FASE,
+  FORMAS,
+  obterRaca,
+  requisitoEvolucaoRacial,
+  temFormas,
+  type DadosRaca,
+  type Forma,
+  type PassivaRacial,
+} from './racas';
+import { TITULOS, obterTitulo, type DadosTitulo } from './titulos';
 import { falha, sucesso, type Resultado } from './resultado';
 
 /** Níveis vão de 1 a 1.000 (cânone). A cada 100 níveis é preciso concluir um Despertar para seguir. */
@@ -50,7 +63,19 @@ export interface DadosPersonagem extends DadosEntidade {
   bestiario?: Record<string, RegistroBestiario>;
   lesionado?: boolean;
   capacidadeInventario?: number;
+  /** Fase 2 */
+  evolucaoRacial?: number;
+  bencao?: Elemento | null;
+  /** Oculto do jogador: o quanto o próprio elemento primário foi exercitado. */
+  atencaoPrimordial?: Partial<Record<Elemento, number>>;
+  titulos?: string[];
+  estatisticas?: Record<string, number>;
+  /** Reputação com grupos de emergentes inteligentes. */
+  reputacao?: Record<string, number>;
 }
+
+/** Técnica interna que mede o domínio da transformação racial (não vem de livro). */
+export const TECNICA_TRANSFORMACAO = 'transformacao';
 
 /** Formato completo para salvar. */
 export interface DadosPersonagemSalvos
@@ -89,6 +114,12 @@ export class Personagem extends Entidade {
   necessidades: Necessidades;
   bestiario: Record<string, RegistroBestiario>;
   lesionado: boolean;
+  evolucaoRacial: number;
+  bencao: Elemento | null;
+  atencaoPrimordial: Partial<Record<Elemento, number>>;
+  titulos: string[];
+  estatisticas: Record<string, number>;
+  reputacao: Record<string, number>;
   inventario: Inventario;
   private equipados: Partial<Record<SlotEquipamento, Equipamento>> = {};
 
@@ -109,6 +140,14 @@ export class Personagem extends Entidade {
     this.necessidades = { fome: 100, sede: 100, energia: 100, ...(dados.necessidades ?? {}) };
     this.bestiario = structuredClone(dados.bestiario ?? {});
     this.lesionado = dados.lesionado ?? false;
+    this.evolucaoRacial = dados.evolucaoRacial ?? 0;
+    this.bencao = dados.bencao ?? null;
+    this.atencaoPrimordial = { ...(dados.atencaoPrimordial ?? {}) };
+    this.titulos = [...(dados.titulos ?? [])];
+    this.estatisticas = { ...(dados.estatisticas ?? {}) };
+    this.reputacao = { ...(dados.reputacao ?? {}) };
+    // Raças com corpo espiritual já sabem (mal) manifestá-lo: a maestria começa em 0.
+    if (temFormas(obterRaca(dados.racaId)) && !(TECNICA_TRANSFORMACAO in this.tecnicas)) this.tecnicas[TECNICA_TRANSFORMACAO] = 0;
     this.inventario = new Inventario(dados.capacidadeInventario ?? 20);
     // Os bônus raciais só valem depois que os campos acima existem; recalcula os recursos cheios.
     if (dados.vidaAtual === undefined && dados.manaAtual === undefined) this.restaurarTudo();
@@ -160,11 +199,13 @@ export class Personagem extends Entidade {
     if (this.conhece('golpe_preciso')) {
       tecnicas.push({ alvo: 'critico', tipo: 'plano', valor: 0.03 + this.maestriaDe('golpe_preciso') * 0.0007, fonte: 'tecnica:golpe_preciso' });
     }
+    const titulos = this.titulos.flatMap((id) => (obterTitulo(id)?.bonus ?? []).map((b) => ({ ...b, fonte: `titulo:${id}` })));
     return [
       ...super.modificadores(),
       ...raciais,
       ...doEquipamento,
       ...tecnicas,
+      ...titulos,
       ...(this.lesionado ? [LESAO] : []),
       ...(this.emPrivacao ? FRAQUEZA : []),
     ];
@@ -176,7 +217,8 @@ export class Personagem extends Entidade {
   limiteAtributo(atributo: AtributoBase): number {
     const base = this.raca.limites[atributo];
     const adaptavel = this.temHabilidade('corpo_adaptavel') ? 1.1 : 1;
-    return Math.floor(base * adaptavel * (1 + this.despertares * AUMENTO_LIMITE_POR_DESPERTAR));
+    const evolucao = 1 + this.evolucaoRacial * AUMENTO_LIMITE_POR_EVOLUCAO;
+    return Math.floor(base * adaptavel * evolucao * (1 + this.despertares * AUMENTO_LIMITE_POR_DESPERTAR));
   }
 
   /** Estímulo acumulado necessário para o atributo subir de `atual` para `atual + 1`. */
@@ -313,6 +355,7 @@ export class Personagem extends Entidade {
     if (this.livroComprado(livro.id)) return 'Você já assimilou este livro.';
     const faltando = (livro.requisitos ?? []).filter((r) => !this.conhece(r));
     if (faltando.length > 0) return 'Faltam fundamentos pertinentes.';
+    if (livro.nivelMinimo && this.nivel < livro.nivelMinimo) return `Requer nível ${livro.nivelMinimo}.`;
     if (livro.preco > this.pontos) return 'Pontos insuficientes.';
     return null;
   }
@@ -348,6 +391,111 @@ export class Personagem extends Entidade {
     const r = (this.bestiario[criaturaId] ??= { observada: false, analisada: false, derrotadas: 0 });
     r.observada = true;
     r.derrotadas++;
+  }
+
+  // ---------- Evolução racial e formas ----------
+
+  /** Formas que a evolução atual permite manifestar. */
+  formasDisponiveis(): Forma[] {
+    if (!temFormas(this.raca)) return [];
+    return FORMAS.filter((f) => this.evolucaoRacial >= EVOLUCAO_PARA_FORMA[f]);
+  }
+
+  /** Maestria que conta para a evolução: a da transformação; para humanos, a melhor técnica que tiver. */
+  maestriaEvolutiva(): number {
+    if (temFormas(this.raca)) return this.maestriaDe(TECNICA_TRANSFORMACAO);
+    return Math.max(0, ...Object.values(this.tecnicas));
+  }
+
+  /** Motivo pelo qual não pode evoluir agora, ou null se pode. */
+  impedimentoEvolucao(): string | null {
+    if (this.evolucaoRacial >= EVOLUCAO_RACIAL_MAXIMA_FASE) return 'Seu corpo chegou ao máximo de evolução racial por enquanto.';
+    const req = requisitoEvolucaoRacial(this.evolucaoRacial);
+    if (this.nivel < req.nivel) return `Requer nível ${req.nivel}.`;
+    if (this.maestriaEvolutiva() < req.maestria) {
+      return temFormas(this.raca)
+        ? `Requer maestria ${req.maestria} na transformação.`
+        : `Requer maestria ${req.maestria} em alguma técnica.`;
+    }
+    return null;
+  }
+
+  evoluirRaca(): Resultado {
+    const imp = this.impedimentoEvolucao();
+    if (imp) return falha(imp);
+    this.evolucaoRacial++;
+    this.restaurarTudo();
+    return sucesso;
+  }
+
+  // ---------- Magia e Bênção Elemental ----------
+
+  conjurador(magiaId: string): Conjurador {
+    return {
+      status: this.statusFinais(),
+      afinidades: this.afinidades,
+      maestria: this.maestriaDe(magiaId),
+      passivas: this.passivas,
+      bencao: this.bencao,
+    };
+  }
+
+  /**
+   * Usar o próprio elemento primário acumula, sem que o jogador veja, a atenção de algo maior.
+   * A concessão da Bênção é discricionária e decidida em outro lugar (Jornada).
+   */
+  registrarUsoElemento(magia: DadosMagia, intensidade = 1): void {
+    this.contar('conjuracoes');
+    const e: ElementoOuNeutro = magia.elemento;
+    if (e === 'neutro' || this.bencao || e !== this.afinidades.primaria) return;
+    const ganho = intensidade * (1 + this.maestriaDe(magia.id) / 50) * magia.aba;
+    this.atencaoPrimordial[e] = Math.round(((this.atencaoPrimordial[e] ?? 0) + ganho) * 100) / 100;
+  }
+
+  receberBencao(elemento: Elemento): void {
+    this.bencao = elemento;
+  }
+
+  // ---------- Estatísticas, títulos e reputação ----------
+
+  contar(chave: string, quantidade = 1): void {
+    this.estatisticas[chave] = (this.estatisticas[chave] ?? 0) + quantidade;
+  }
+
+  private cumpre(t: DadosTitulo): boolean {
+    const c = t.condicao;
+    switch (c.tipo) {
+      case 'estatistica':
+        return (this.estatisticas[c.chave] ?? 0) >= c.minimo;
+      case 'derrotas':
+        return Object.values(this.bestiario).reduce((s, r) => s + r.derrotadas, 0) >= c.minimo;
+      case 'analisadas':
+        return Object.values(this.bestiario).filter((r) => r.analisada).length >= c.minimo;
+      case 'bencao':
+        return this.bencao !== null;
+      case 'evolucao':
+        return this.evolucaoRacial >= c.minimo;
+    }
+  }
+
+  /** Concede os títulos cujas condições foram cumpridas. Retorna os novos. */
+  verificarTitulos(): DadosTitulo[] {
+    const novos = TITULOS.filter((t) => !this.titulos.includes(t.id) && this.cumpre(t));
+    if (novos.length === 0) return [];
+    const antes = this.statusFinais();
+    this.titulos.push(...novos.map((t) => t.id));
+    const depois = this.statusFinais();
+    this._vida += Math.max(0, depois.vidaMax - antes.vidaMax);
+    this._mana += Math.max(0, depois.manaMax - antes.manaMax);
+    return novos;
+  }
+
+  reputacaoCom(faccao: string): number {
+    return this.reputacao[faccao] ?? 0;
+  }
+
+  alterarReputacao(faccao: string, delta: number): void {
+    this.reputacao[faccao] = Math.max(-10, Math.min(10, this.reputacaoCom(faccao) + delta));
   }
 
   // ---------- Equipamento ----------
@@ -433,6 +581,12 @@ export class Personagem extends Entidade {
       necessidades: { ...this.necessidades },
       bestiario: structuredClone(this.bestiario),
       lesionado: this.lesionado,
+      evolucaoRacial: this.evolucaoRacial,
+      bencao: this.bencao,
+      atencaoPrimordial: { ...this.atencaoPrimordial },
+      titulos: [...this.titulos],
+      estatisticas: { ...this.estatisticas },
+      reputacao: { ...this.reputacao },
       inventario: this.inventario.toJSON(),
       equipados,
     };
