@@ -14,7 +14,8 @@ describe('Conteúdo de Aurorus (Fase 1)', () => {
       for (const p of l.populacoes) expect(cat.criaturas.possui(p.criaturaId), p.criaturaId).toBe(true);
       for (const c of l.coleta) expect(cat.itens.possui(c.itemId), c.itemId).toBe(true);
     }
-    expect(cat.livros.todos().length).toBe(15);
+    expect(cat.livros.todos().length).toBe(36);
+    expect(cat.receitas.todos().length).toBeGreaterThan(5);
     expect(cat.magias.todos().filter((m) => m.aba === 1)).toHaveLength(10);
   });
 

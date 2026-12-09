@@ -3,19 +3,21 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   afinidadesPara, ATRIBUTOS_BASE, CATEGORIAS_LIVRO, Consumivel, Equipamento, Jornada, NOME_ATRIBUTO, NOMES_CATEGORIA_LIVRO,
-  NOMES_COMPORTAMENTO, NOMES_ELEMENTO, NOMES_ORIGEM, NOMES_PERIGO, Personagem, planejarConjuracao, SLOTS_EQUIPAMENTO,
+  CUSTO_FORMA, NOMES_COMPORTAMENTO, NOMES_ELEMENTO, NOMES_FORMA, NOMES_OFICIO, NOMES_ORIGEM, NOMES_PERIGO, nomeVariante, OFICIOS,
+  obterTitulo, Personagem, planejarConjuracao, requisitoEvolucaoRacial, SLOTS_EQUIPAMENTO, TECNICA_TRANSFORMACAO,
   type AcaoJogador, type AtributoBase, type EventoBatalha, type JornadaSalva, type Resultado,
 } from '../../lib/game';
 import { criarCatalogoAurorus, criarMundoAurorus, LOCAL_INICIAL } from '../../lib/game/conteudo/aurorus';
 import { Calibracao, type EscolhaCalibracao } from './calibracao';
 import { formatarHora, textoEvento } from './textos';
 
-type Aba = 'jornada' | 'status' | 'loja' | 'mochila' | 'bestiario';
+type Aba = 'jornada' | 'status' | 'loja' | 'mochila' | 'oficios' | 'bestiario';
 const ABAS: { id: Aba; nome: string }[] = [
   { id: 'jornada', nome: 'Jornada' },
   { id: 'status', nome: 'Status' },
   { id: 'loja', nome: 'Loja' },
   { id: 'mochila', nome: 'Mochila' },
+  { id: 'oficios', nome: 'Ofícios' },
   { id: 'bestiario', nome: 'Bestiário' },
 ];
 
@@ -190,6 +192,8 @@ export function Jogo({ userId, nomeConta }: { userId: string; nomeConta: string 
         <Loja j={j} agir={agir} />
       ) : aba === 'mochila' ? (
         <Mochila j={j} agir={agir} />
+      ) : aba === 'oficios' ? (
+        <Oficios j={j} agir={agir} />
       ) : (
         <Bestiario j={j} />
       )}
@@ -251,6 +255,7 @@ function Exploracao({ j, agir }: { j: Jornada; agir: Agir }) {
           {conhecida ? <p className="jg-desc">{NOMES_PERIGO[c.perigo]} · {NOMES_COMPORTAMENTO[c.comportamento]}{c.inteligente ? ' · Inteligente' : ''}</p> : null}
           <div className="jg-acoes">
             <button onClick={() => agir((x) => x.responderEncontro('observar'))}>Observar</button>
+            {j.podeNegociar() ? <button onClick={() => agir((x) => x.responderEncontro('negociar'))}>Negociar</button> : null}
             <button onClick={() => agir((x) => x.responderEncontro('recuar'))}>Recuar</button>
             <button className="jg-perigo" onClick={() => agir((x) => x.responderEncontro('atacar'))}>Atacar</button>
           </div>
@@ -340,6 +345,11 @@ function Combate({ j, eventos, agir, encerrar }: { j: Jornada; eventos: EventoBa
             : 'Observe para saber o que é.'}
         </p>
         <Barra rotulo="Vida" valor={alvo.vidaAtual} max={sa.vidaMax} cor="vida" />
+        {b.forma || b.escudoAtual > 0 ? (
+          <p className="jg-desc jg-efeito">
+            {[b.forma && NOMES_FORMA[b.forma], b.escudoAtual > 0 && `Barreira ${b.escudoAtual}`].filter(Boolean).join(' · ')}
+          </p>
+        ) : null}
         {analisada ? (
           <p className="jg-desc">Ataque {sa.ataque} · Defesa {sa.defesa} · Ponto fraco: {alvo.definicao.pontoFraco ?? '—'}</p>
         ) : null}
@@ -362,12 +372,25 @@ function Combate({ j, eventos, agir, encerrar }: { j: Jornada; eventos: EventoBa
               ) : null}
               <button onClick={() => agir({ tipo: 'fugir' })}>Fugir</button>
             </div>
+            {p.formasDisponiveis().length > 0 ? (
+              <>
+                <p className="eyebrow jg-sub">Transformação</p>
+                <div className="jg-acoes">
+                  {p.formasDisponiveis().filter((f) => f !== b.forma).map((f) => (
+                    <button key={f} onClick={() => agir({ tipo: 'transformar', forma: f })}>
+                      {NOMES_FORMA[f]} <small>{CUSTO_FORMA[f]} mana/turno</small>
+                    </button>
+                  ))}
+                  {b.forma ? <button onClick={() => agir({ tipo: 'transformar', forma: null })}>Voltar ao normal</button> : null}
+                </div>
+              </>
+            ) : null}
             {magias.length > 0 ? (
               <>
                 <p className="eyebrow jg-sub">Magias</p>
                 <div className="jg-acoes">
                   {magias.map((m) => {
-                    const plano = planejarConjuracao({ status: p.statusFinais(), afinidades: p.afinidades, maestria: p.maestriaDe(m.id), passivas: p.passivas }, m);
+                    const plano = planejarConjuracao(p.conjurador(m.id), m);
                     return (
                       <button key={m.id} onClick={() => agir({ tipo: 'conjurar', magiaId: m.id, alvoId: alvo.id })}>
                         {m.nome} <small>{plano.custo} mana{plano.danoSobrecarga ? ' · sobrecarga' : ''}</small>
@@ -401,13 +424,16 @@ function Status({ j, agir }: { j: Jornada; agir: Agir }) {
   const s = p.statusFinais();
   const h = p.habilidadeEspecial;
   const magias = Object.keys(p.tecnicas).filter((t) => j.catalogo.magias.possui(t));
-  const outras = Object.keys(p.tecnicas).filter((t) => !j.catalogo.magias.possui(t));
+  const outras = Object.keys(p.tecnicas).filter((t) => !j.catalogo.magias.possui(t) && t !== TECNICA_TRANSFORMACAO);
+  const req = requisitoEvolucaoRacial(p.evolucaoRacial);
+  const impEvolucao = p.impedimentoEvolucao();
+  const faccoes = Object.entries(p.reputacao);
   return (
     <>
       <section className="jg-card">
         <p className="eyebrow">Identidade</p>
         <dl className="jg-dl">
-          <dt>Raça</dt><dd>{p.raca.nome} · evolução racial 0</dd>
+          <dt>Raça</dt><dd>{p.bencao ? nomeVariante(p.racaId, p.bencao) : p.raca.nome} · evolução racial {p.evolucaoRacial}</dd>
           <dt>Nível</dt><dd>{p.nivel} · Despertares {p.despertares}{p.despertarPendente ? ' · Despertar pendente' : ''}</dd>
           <dt>Afinidades</dt>
           <dd>
@@ -415,7 +441,7 @@ function Status({ j, agir }: { j: Jornada; agir: Agir }) {
             {p.afinidades.secundaria ? `, ${NOMES_ELEMENTO[p.afinidades.secundaria]} (secundária)` : ''}
             {p.afinidades.incompativel ? `, ${NOMES_ELEMENTO[p.afinidades.incompativel]} (incompatível)` : ''}
           </dd>
-          <dt>Bênção Elemental</dt><dd>Não recebida</dd>
+          <dt>Bênção Elemental</dt><dd>{p.bencao ? `${NOMES_ELEMENTO[p.bencao]} (dominação natural)` : 'Não recebida'}</dd>
           <dt>Dias sobrevividos</dt><dd>{j.diasSobrevividos}</dd>
         </dl>
         <ul className="jg-lista">{p.raca.textoPassivas.map((t) => <li key={t}>{t}</li>)}</ul>
@@ -447,6 +473,37 @@ function Status({ j, agir }: { j: Jornada; agir: Agir }) {
           <dt>Recuperação</dt><dd>{s.recuperacaoMana}/turno</dd>
         </dl>
       </section>
+
+      <section className="jg-card">
+        <p className="eyebrow">Evolução racial</p>
+        <p className="jg-muted">Cada evolução aproxima o corpo do corpo espiritual e eleva os limites naturais.</p>
+        {p.formasDisponiveis().length > 0 || p.conhece(TECNICA_TRANSFORMACAO) ? (
+          <div className="jg-hud-linha jg-tecnica">
+            <span>Transformação <small className="jg-muted">maestria {Math.floor(p.maestriaDe(TECNICA_TRANSFORMACAO))} · formas: {p.formasDisponiveis().map((f) => NOMES_FORMA[f]).join(', ') || '—'}</small></span>
+            <button className="jg-mini-btn" onClick={() => agir((x) => x.praticarTransformacao())}>Treinar 2h</button>
+          </div>
+        ) : null}
+        <div className="jg-hud-linha jg-tecnica">
+          <span>Próxima evolução <small className="jg-muted">nível {req.nivel} · maestria {req.maestria}{p.conhece(TECNICA_TRANSFORMACAO) ? ' na transformação' : ' em uma técnica'}</small></span>
+          <button className="jg-mini-btn" disabled={!!impEvolucao} onClick={() => agir((x) => x.evoluirRaca())}>Evoluir</button>
+        </div>
+        {impEvolucao ? <p className="jg-desc jg-muted">{impEvolucao}</p> : null}
+      </section>
+
+      {p.titulos.length > 0 || faccoes.length > 0 ? (
+        <section className="jg-card">
+          <p className="eyebrow">Títulos e relações</p>
+          <ul className="jg-lista">
+            {p.titulos.map((id) => {
+              const t = obterTitulo(id);
+              return t ? <li key={id}><strong>{t.nome}</strong> · {t.descricao}</li> : null;
+            })}
+          </ul>
+          {faccoes.map(([f, v]) => (
+            <p key={f} className="jg-desc">{NOMES_FACCAO[f] ?? f}: {v >= 3 ? 'amistosos' : v > 0 ? 'curiosos' : v < 0 ? 'hostis' : 'neutros'}</p>
+          ))}
+        </section>
+      ) : null}
 
       <section className="jg-card">
         <p className="eyebrow">Habilidade Especial</p>
@@ -548,6 +605,46 @@ function Mochila({ j, agir }: { j: Jornada; agir: Agir }) {
           </div>
         ))}
       </section>
+    </>
+  );
+}
+
+const NOMES_FACCAO: Record<string, string> = { goblins_encosta: 'Goblins da Encosta' };
+
+function Oficios({ j, agir }: { j: Jornada; agir: Agir }) {
+  const receitas = j.receitasConhecidas();
+  return (
+    <>
+      <section className="jg-card">
+        <p className="eyebrow">Ofícios</p>
+        <p className="jg-muted">
+          Nada cai pronto: o que você cria vem das partes que aproveitou e do que sabe fazer. Livros de ofício estão na Loja.
+          Cozinha e alquimia precisam de um abrigo montado no local.
+        </p>
+      </section>
+      {receitas.length === 0 ? null : OFICIOS.map((o) => {
+        const lista = receitas.filter((r) => r.oficio === o);
+        if (lista.length === 0) return null;
+        return (
+          <section key={o} className="jg-card">
+            <p className="eyebrow">{NOMES_OFICIO[o]}</p>
+            {lista.map((r) => {
+              const imp = j.impedimentoReceita(r);
+              const ing = r.ingredientes.map((i) => `${i.quantidade}× ${j.catalogo.itens.exigir(i.itemId).nome}`).join(', ');
+              return (
+                <div key={r.id} className="jg-livro">
+                  <div className="jg-hud-linha">
+                    <strong>{r.nome} <small className="jg-muted">{r.horas}h</small></strong>
+                    <button className="jg-mini-btn" disabled={!!imp} onClick={() => agir((x) => x.criar(r.id))}>Criar</button>
+                  </div>
+                  <p className="jg-desc">{ing}{r.exigeAbrigo ? ' · no abrigo' : ''}{r.maestriaMinima ? ` · maestria ${r.maestriaMinima}` : ''}</p>
+                  {imp ? <p className="jg-desc jg-muted">{imp}</p> : null}
+                </div>
+              );
+            })}
+          </section>
+        );
+      })}
     </>
   );
 }
