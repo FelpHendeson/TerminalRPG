@@ -1,4 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { perfilDoSave } from '../../../../lib/game/social';
+import type { JornadaSalva } from '../../../../lib/game/jornada';
 import { createClient } from '../../../../lib/supabase/server';
 
 /**
@@ -37,6 +39,11 @@ export async function PUT(request: NextRequest) {
   }
   const { error } = await supabase.from('game_saves').upsert({ user_id: user.id, data: dados, updated_at: new Date().toISOString() });
   if (error) return NextResponse.json({ erro: 'indisponível' }, { status: 503 });
+  // Perfil público (rankings e social) derivado do save no servidor. Falha aqui não impede o save.
+  try {
+    const perfil = perfilDoSave(dados as JornadaSalva);
+    await supabase.from('player_profiles').upsert({ user_id: user.id, ...perfil, updated_at: new Date().toISOString() });
+  } catch { /* perfil fica para o próximo save */ }
   return NextResponse.json({ ok: true });
 }
 
@@ -44,6 +51,7 @@ export async function DELETE() {
   const { supabase, user } = await usuario();
   if (!user) return NextResponse.json({ erro: 'não autenticado' }, { status: 401 });
   const { error } = await supabase.from('game_saves').delete().eq('user_id', user.id);
+  await supabase.from('player_profiles').delete().eq('user_id', user.id);
   if (error) return NextResponse.json({ erro: 'indisponível' }, { status: 503 });
   return NextResponse.json({ ok: true });
 }

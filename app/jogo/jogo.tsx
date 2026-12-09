@@ -9,9 +9,10 @@ import {
 } from '../../lib/game';
 import { criarCatalogoAurorus, criarMundoAurorus, LOCAL_INICIAL } from '../../lib/game/conteudo/aurorus';
 import { Calibracao, type EscolhaCalibracao } from './calibracao';
+import { Social } from './social';
 import { formatarHora, textoEvento } from './textos';
 
-type Aba = 'jornada' | 'status' | 'loja' | 'mochila' | 'oficios' | 'bestiario';
+type Aba = 'jornada' | 'status' | 'loja' | 'mochila' | 'oficios' | 'bestiario' | 'social';
 const ABAS: { id: Aba; nome: string }[] = [
   { id: 'jornada', nome: 'Jornada' },
   { id: 'status', nome: 'Status' },
@@ -19,6 +20,7 @@ const ABAS: { id: Aba; nome: string }[] = [
   { id: 'mochila', nome: 'Mochila' },
   { id: 'oficios', nome: 'Ofícios' },
   { id: 'bestiario', nome: 'Bestiário' },
+  { id: 'social', nome: 'Social' },
 ];
 
 const NOMES_SLOT: Record<string, string> = { arma: 'Arma', cabeca: 'Cabeça', peito: 'Peito', maos: 'Mãos', pes: 'Pés', acessorio: 'Acessório' };
@@ -54,6 +56,14 @@ export function Jogo({ userId, nomeConta }: { userId: string; nomeConta: string 
         .catch(() => { nuvemDisponivel.current = false; });
     }, 2500);
   }, [userId]);
+
+  /** Envia o save à nuvem já (sem esperar o intervalo), para o perfil público ficar em dia. */
+  const salvarAgora = useCallback(() => {
+    const j = ref.current;
+    if (!j || !nuvemDisponivel.current) return;
+    if (timerNuvem.current) clearTimeout(timerNuvem.current);
+    fetch('/api/jogo/save', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(j.toJSON()) }).catch(() => {});
+  }, []);
 
   // Carrega o save mais recente entre o do navegador e o da nuvem.
   useEffect(() => {
@@ -194,6 +204,8 @@ export function Jogo({ userId, nomeConta }: { userId: string; nomeConta: string 
         <Mochila j={j} agir={agir} />
       ) : aba === 'oficios' ? (
         <Oficios j={j} agir={agir} />
+      ) : aba === 'social' ? (
+        <Social mundo={mundo} salvarAgora={salvarAgora} />
       ) : (
         <Bestiario j={j} />
       )}

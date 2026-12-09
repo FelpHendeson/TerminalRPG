@@ -39,3 +39,8 @@ Guardas do cânone que o código respeita: sem distribuição manual de atributo
 Ações que podem falhar por regra de jogo retornam `Resultado` (`{ ok, motivo }`) em vez de lançar erro.
 
 Testes: `npm run test:unit` (Vitest). Os testes e2e continuam em `tests/` com Playwright.
+
+## Fase 3 (Social)
+
+- `social.ts`: perfil público derivado do save (só nome, raça, nível e feitos) e critérios de ranking.
+- Rotas em `app/api/jogo/social/*` (ranking, busca, amigos, mensagens, grupos) usam a sessão do usuário; o RLS da migração `20261209180000_social.sql` decide o que é permitido.
