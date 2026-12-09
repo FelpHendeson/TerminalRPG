@@ -1,34 +1,97 @@
 import { describe, expect, it } from 'vitest';
-import { Personagem, PONTOS_POR_NIVEL } from '../personagem';
+import { Personagem } from '../personagem';
 import { criarCatalogo, criarHeroi, criarMundo } from './fixtures';
 
 describe('Personagem', () => {
-  it('começa com vida e mana cheias', () => {
-    const p = criarHeroi();
+  it('transmigrador nasce com os atributos da raça, 0 pontos e vida cheia com bônus raciais', () => {
+    const p = Personagem.criarTransmigrador({
+      id: 'x', nome: 'X', racaId: 'anjo', afinidades: { primaria: 'luz' }, habilidadeEspecialId: 'analise', localAtualId: 'clareira',
+    });
+    expect(p.atributos()).toEqual({ forca: 3, destreza: 3, inteligencia: 4, vitalidade: 4 });
+    expect(p.pontos).toBe(0);
     expect(p.vidaAtual).toBe(p.statusFinais().vidaMax);
-    expect(p.manaAtual).toBe(p.statusFinais().manaMax);
+    expect(p.statusFinais().vidaMax).toBe(Math.floor((50 + 40 + 5) * 1.1));
   });
 
-  it('sobe vários níveis de uma vez, ganha pontos e restaura a vida', () => {
+  it('atributos sobem por estímulo, não por distribuição', () => {
     const p = criarHeroi();
+    expect(p.registrarEstimulo('forca', Personagem.estimuloParaSubir(5) - 1)).toBe(0);
+    expect(p.registrarEstimulo('forca', 1)).toBe(1);
+    expect(p.atributos().forca).toBe(6);
+  });
+
+  it('estímulo para no limite natural da raça', () => {
+    const p = criarHeroi({ atributos: { forca: 30 } });
+    expect(p.limiteAtributo('forca')).toBe(30);
+    expect(p.registrarEstimulo('forca', 1000)).toBe(0);
+    expect(p.atributos().forca).toBe(30);
+  });
+
+  it('Corpo Adaptável eleva o limite e acelera o estímulo', () => {
+    const p = criarHeroi({ habilidadeEspecial: { id: 'corpo_adaptavel', nivel: 1, maestria: 0 } });
+    expect(p.limiteAtributo('forca')).toBe(33);
+    expect(p.registrarEstimulo('forca', Math.ceil(Personagem.estimuloParaSubir(5) / 1.5))).toBe(1);
+  });
+
+  it('sobe vários níveis de uma vez e restaura a vida', () => {
+    const p = criarHeroi({ racaId: 'elfo' });
     p.receberDano(50);
     const xp = Personagem.xpParaProximoNivel(1) + Personagem.xpParaProximoNivel(2) + 10;
     expect(p.ganharXp(xp)).toBe(2);
     expect(p.nivel).toBe(3);
     expect(p.xp).toBe(10);
-    expect(p.pontosLivres).toBe(2 * PONTOS_POR_NIVEL);
     expect(p.vidaAtual).toBe(p.statusFinais().vidaMax);
   });
 
-  it('distribui pontos e recusa sem pontos', () => {
+  it('trava no nível 100 até concluir o Despertar', () => {
+    const p = criarHeroi({ racaId: 'elfo', nivel: 100 });
+    expect(p.despertarPendente).toBe(true);
+    expect(p.ganharXp(10_000_000)).toBe(0);
+    expect(p.nivel).toBe(100);
+    expect(p.xp).toBe(Personagem.xpParaProximoNivel(100));
+    expect(p.concluirDespertar().ok).toBe(true);
+    expect(p.nivel).toBe(101);
+    expect(p.limiteAtributo('forca')).toBe(30);
+  });
+
+  it('compra livro com pontos, exige fundamentos e não compra duas vezes', () => {
+    const cat = criarCatalogo();
     const p = criarHeroi();
-    expect(p.distribuirPonto('forca').ok).toBe(false);
-    p.pontosLivres = 2;
-    const vidaAntes = p.vidaAtual;
-    expect(p.distribuirPonto('vitalidade', 2).ok).toBe(true);
-    expect(p.atributos().vitalidade).toBe(7);
-    expect(p.vidaAtual).toBe(vidaAntes + 20);
-    expect(p.pontosLivres).toBe(0);
+    const sombras = cat.livros.exigir('livro_sombras');
+    p.ganharPontos(50);
+    expect(p.comprarLivro(sombras)).toEqual({ ok: false, motivo: 'Faltam fundamentos pertinentes.' });
+    expect(p.comprarLivro(cat.livros.exigir('livro_mana')).ok).toBe(true);
+    expect(p.maestriaDe('projetil_mana')).toBe(0);
+    expect(p.comprarLivro(sombras).ok).toBe(true);
+    expect(p.pontos).toBe(20);
+    expect(p.comprarLivro(sombras).ok).toBe(false);
+  });
+
+  it('maestria sobe com a prática e desacelera', () => {
+    const p = criarHeroi({ racaId: 'elfo' });
+    p.aprender('projetil_mana');
+    const primeiro = p.praticar('projetil_mana');
+    expect(primeiro).toBe(2);
+    p.tecnicas.projetil_mana = 90;
+    expect(p.praticar('projetil_mana')).toBeCloseTo(0.25);
+  });
+
+  it('privação causa fraqueza física', () => {
+    const p = criarHeroi();
+    const forca = p.statusFinais().forca;
+    p.alterarNecessidade('sede', -200);
+    expect(p.emPrivacao).toBe(true);
+    expect(p.statusFinais().forca).toBeLessThan(forca);
+  });
+
+  it('comer sacia e hidrata', () => {
+    const cat = criarCatalogo();
+    const p = criarHeroi();
+    p.alterarNecessidade('fome', -50);
+    p.alterarNecessidade('sede', -50);
+    p.inventario.adicionar(cat.itens.exigir('fruta'));
+    expect(p.usarItem('fruta').ok).toBe(true);
+    expect(p.necessidades).toMatchObject({ fome: 70, sede: 60 });
   });
 
   it('equipa, troca e desequipa usando o inventário', () => {
@@ -38,11 +101,8 @@ describe('Personagem', () => {
     p.inventario.adicionar(cat.itens.exigir('espada_ferro'));
     expect(p.equipar('espada_ferro').ok).toBe(true);
     expect(p.statusFinais().ataque).toBe(ataqueBase + 10);
-    expect(p.inventario.possui('espada_ferro')).toBe(false);
-
     expect(p.desequipar('arma').ok).toBe(true);
     expect(p.statusFinais().ataque).toBe(ataqueBase);
-    expect(p.inventario.possui('espada_ferro')).toBe(true);
   });
 
   it('respeita nível mínimo e tipo de item', () => {
@@ -54,40 +114,24 @@ describe('Personagem', () => {
     expect(p.equipar('pocao_vida').ok).toBe(false);
   });
 
-  it('ajusta a vida atual ao tirar um item que aumentava a vida máxima', () => {
-    const cat = criarCatalogo();
-    const p = criarHeroi();
-    p.inventario.adicionar(cat.itens.exigir('elmo_vida'));
-    p.equipar('elmo_vida');
-    p.restaurarTudo();
-    p.desequipar('cabeca');
-    expect(p.vidaAtual).toBe(p.statusFinais().vidaMax);
-  });
-
-  it('usa consumível e o remove do inventário', () => {
-    const cat = criarCatalogo();
-    const p = criarHeroi();
-    p.inventario.adicionar(cat.itens.exigir('pocao_vida'), 2);
-    p.receberDano(50);
-    const r = p.usarItem('pocao_vida');
-    expect(r.ok && r.efeito?.vidaCurada).toBe(30);
-    expect(p.inventario.quantidade('pocao_vida')).toBe(1);
-  });
-
   it('viaja só por conexões existentes', () => {
     const mundo = criarMundo();
     const p = criarHeroi();
-    expect(p.viajarPara(mundo, 'caverna').ok).toBe(false);
+    expect(p.viajarPara(mundo, 'rio').ok).toBe(false);
     expect(p.viajarPara(mundo, 'floresta').ok).toBe(true);
-    expect(p.viajarPara(mundo, 'caverna').ok).toBe(true);
-    expect(p.localAtualId).toBe('caverna');
+    expect(p.viajarPara(mundo, 'rio').ok).toBe(true);
   });
 
   it('salva e carrega preservando tudo', () => {
     const cat = criarCatalogo();
-    const p = criarHeroi();
+    const p = criarHeroi({ racaId: 'dragao' });
     p.ganharXp(150);
-    p.adicionarOuro(40);
+    p.ganharPontos(40);
+    p.aprender('caca');
+    p.registrarEstimulo('forca', 4);
+    p.registrarObservacao('lobo', true);
+    p.alterarNecessidade('fome', -30);
+    p.lesionado = true;
     p.inventario.adicionar(cat.itens.exigir('pocao_vida'), 3);
     p.inventario.adicionar(cat.itens.exigir('elmo_vida'));
     p.equipar('elmo_vida');

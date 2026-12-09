@@ -1,52 +1,88 @@
+import type { AtributoBase } from './atributos';
 import type { Catalogo } from './catalogo';
 import { calcularAtaque, chanceDeFuga } from './combate';
-import type { Inimigo, Recompensa } from './inimigo';
+import type { Criatura } from './criatura';
+import { calcularDanoMagico, planejarConjuracao } from './magia';
+import { dividirRecompensa, valorBasePontos } from './perigo';
 import type { Personagem } from './personagem';
 import { chance, rngPadrao, type Rng } from './rng';
 
-export type EstadoBatalha = 'em_andamento' | 'vitoria' | 'derrota' | 'fuga';
+/** dispersou: todas as criaturas fugiram sem nenhuma ser derrotada. */
+export type EstadoBatalha = 'em_andamento' | 'vitoria' | 'derrota' | 'fuga' | 'dispersou';
 
 export type AcaoJogador =
   | { tipo: 'atacar'; alvoId: string }
+  | { tipo: 'conjurar'; magiaId: string; alvoId: string }
+  | { tipo: 'observar'; alvoId: string }
+  | { tipo: 'defender' }
+  | { tipo: 'habilidade' }
   | { tipo: 'usarItem'; itemId: string }
   | { tipo: 'fugir' };
 
 /** Tudo que acontece vira um evento. A UI só precisa ler o log para narrar a luta. */
 export type EventoBatalha =
-  | { tipo: 'ataque'; atacanteId: string; alvoId: string; dano: number; critico: boolean; esquivou: boolean }
+  | { tipo: 'ataque'; atacanteId: string; alvoId: string; dano: number; critico: boolean; esquivou: boolean; imaterial?: boolean }
+  | {
+      tipo: 'magia';
+      conjuradorId: string;
+      alvoId: string;
+      magiaId: string;
+      dano: number;
+      custo: number;
+      vidaPaga: number;
+      descontrole: boolean;
+      sobrecarga: number;
+    }
+  | { tipo: 'observacao'; alvoId: string; analisada: boolean; xp: number }
+  | { tipo: 'defesa'; entidadeId: string }
+  | { tipo: 'habilidade'; entidadeId: string; habilidadeId: string; bonusAtaque: number }
   | { tipo: 'itemUsado'; usuarioId: string; itemId: string; vidaCurada: number; manaRestaurada: number }
   | { tipo: 'fuga'; entidadeId: string; sucesso: boolean }
+  | { tipo: 'atributoSubiu'; atributo: AtributoBase; quantidade: number }
+  | { tipo: 'esgotamento'; entidadeId: string }
   | { tipo: 'derrotado'; entidadeId: string }
   | { tipo: 'fim'; estado: Exclude<EstadoBatalha, 'em_andamento'>; recompensa?: RecompensaBatalha };
 
-export interface RecompensaBatalha extends Recompensa {
+export interface RecompensaBatalha {
+  xp: number;
+  pontos: number;
+  partes: { itemId: string; quantidade: number }[];
   niveisGanhos: number;
-  /** Itens que não couberam no inventário. */
-  itensPerdidos: { itemId: string; quantidade: number }[];
+  /** Partes que não couberam no inventário. */
+  partesPerdidas: { itemId: string; quantidade: number }[];
+  /** Ids dos modelos das criaturas derrotadas. */
+  derrotadas: string[];
 }
 
+export const XP_OBSERVACAO = 4;
+export const BONUS_PONTO_FRACO = 0.15;
+export const BONUS_INSTINTO = 0.1;
+
 /**
- * Combate por turnos: o personagem age, depois cada inimigo vivo age.
- * Ordem por iniciativa, habilidades e aliados podem entrar aqui depois sem mudar a interface pública.
+ * Combate por turnos: o personagem age, depois cada criatura ativa age.
+ * Lutar é uma das opções: observar, defender e fugir também são jogadas válidas.
  */
 export class Batalha {
   readonly personagem: Personagem;
-  readonly inimigos: readonly Inimigo[];
+  readonly criaturas: readonly Criatura[];
   private _estado: EstadoBatalha = 'em_andamento';
   private _turno = 1;
   private readonly fugiram = new Set<string>();
+  private readonly observadas = new Set<string>();
+  private defendendo = false;
+  private armaConjurada = false;
   private readonly _log: EventoBatalha[] = [];
 
   constructor(
     personagem: Personagem,
-    inimigos: Inimigo[],
+    criaturas: Criatura[],
     private readonly catalogo: Catalogo,
     private readonly rng: Rng = rngPadrao,
   ) {
-    if (inimigos.length === 0) throw new Error('Batalha precisa de pelo menos um inimigo.');
+    if (criaturas.length === 0) throw new Error('Batalha precisa de pelo menos uma criatura.');
     if (!personagem.estaVivo()) throw new Error('Personagem derrotado não pode iniciar batalha.');
     this.personagem = personagem;
-    this.inimigos = inimigos;
+    this.criaturas = criaturas;
   }
 
   get estado(): EstadoBatalha {
@@ -61,105 +97,224 @@ export class Batalha {
     return this._log;
   }
 
-  /** Inimigos que ainda estão lutando. */
-  inimigosAtivos(): Inimigo[] {
-    return this.inimigos.filter((i) => i.estaVivo() && !this.fugiram.has(i.id));
+  get comArmaConjurada(): boolean {
+    return this.armaConjurada;
+  }
+
+  foiObservada(criaturaId: string): boolean {
+    return this.observadas.has(criaturaId);
+  }
+
+  /** Criaturas que ainda estão na luta. */
+  criaturasAtivas(): Criatura[] {
+    return this.criaturas.filter((c) => c.estaVivo() && !this.fugiram.has(c.id));
   }
 
   /** Executa um turno completo e retorna os eventos dele. Lança erro se a ação for inválida. */
   executarTurno(acao: AcaoJogador): EventoBatalha[] {
     if (this._estado !== 'em_andamento') throw new Error('A batalha já terminou.');
     const eventos: EventoBatalha[] = [];
+    this.defendendo = false;
 
     this.acaoDoJogador(acao, eventos);
     this.verificarFim(eventos);
 
     if (this._estado === 'em_andamento') {
-      for (const inimigo of this.inimigosAtivos()) {
-        this.acaoDoInimigo(inimigo, eventos);
+      for (const c of this.criaturasAtivas()) {
+        this.acaoDaCriatura(c, eventos);
         if (!this.personagem.estaVivo()) break;
       }
       this.verificarFim(eventos);
     }
 
+    if (this._estado === 'em_andamento') this.recuperarMana();
     this._turno++;
     this._log.push(...eventos);
     return eventos;
+  }
+
+  private alvo(id: string): Criatura {
+    const alvo = this.criaturasAtivas().find((c) => c.id === id);
+    if (!alvo) throw new Error(`Alvo inválido: ${id}`);
+    return alvo;
+  }
+
+  private estimular(atributo: AtributoBase, quantidade: number, eventos: EventoBatalha[]): void {
+    const subiu = this.personagem.registrarEstimulo(atributo, quantidade);
+    if (subiu > 0) eventos.push({ tipo: 'atributoSubiu', atributo, quantidade: subiu });
   }
 
   private acaoDoJogador(acao: AcaoJogador, eventos: EventoBatalha[]): void {
     const p = this.personagem;
     switch (acao.tipo) {
       case 'atacar': {
-        const alvo = this.inimigosAtivos().find((i) => i.id === acao.alvoId);
-        if (!alvo) throw new Error(`Alvo inválido: ${acao.alvoId}`);
-        this.atacar(p, alvo, eventos);
+        const alvo = this.alvo(acao.alvoId);
+        this.ataqueDoJogador(alvo, eventos);
+        this.estimular('forca', 1, eventos);
+        return;
+      }
+      case 'conjurar': {
+        this.conjurar(acao.magiaId, this.alvo(acao.alvoId), eventos);
+        return;
+      }
+      case 'observar': {
+        const alvo = this.alvo(acao.alvoId);
+        const analisa = p.temHabilidade('analise') || p.conhece('identificacao');
+        const r = p.registrarObservacao(alvo.modeloId, analisa);
+        this.observadas.add(alvo.id);
+        let xp = 0;
+        if (r.nova || r.novaAnalise) {
+          xp = XP_OBSERVACAO * (p.temHabilidade('analise') ? 2 : 1);
+          p.ganharXp(xp);
+        }
+        if (p.temHabilidade('analise')) p.praticarHabilidadeEspecial();
+        if (p.conhece('identificacao')) p.praticar('identificacao');
+        eventos.push({ tipo: 'observacao', alvoId: alvo.id, analisada: analisa, xp });
+        return;
+      }
+      case 'defender': {
+        this.defendendo = true;
+        if (p.conhece('guarda')) p.praticar('guarda');
+        eventos.push({ tipo: 'defesa', entidadeId: p.id });
+        return;
+      }
+      case 'habilidade': {
+        const h = p.dadosHabilidadeEspecial;
+        if (!h.ativa) throw new Error('Sua Habilidade Especial não é usada como ação.');
+        if (this.armaConjurada) throw new Error('A arma de mana já está conjurada.');
+        if (!p.gastarMana(h.custoMana ?? 0)) throw new Error('Mana insuficiente.');
+        const bonus = Math.round(4 + p.habilidadeEspecial.nivel * 2 + p.habilidadeEspecial.maestria / 10);
+        p.adicionarEfeito({ alvo: 'ataque', tipo: 'plano', valor: bonus, fonte: 'habilidade:armado' });
+        this.armaConjurada = true;
+        p.praticarHabilidadeEspecial(2);
+        eventos.push({ tipo: 'habilidade', entidadeId: p.id, habilidadeId: h.id, bonusAtaque: bonus });
+        if (p.esgotado) eventos.push({ tipo: 'esgotamento', entidadeId: p.id });
         return;
       }
       case 'usarItem': {
         const r = p.usarItem(acao.itemId);
         if (!r.ok) throw new Error(r.motivo);
-        eventos.push({ tipo: 'itemUsado', usuarioId: p.id, itemId: acao.itemId, ...r.efeito! });
+        eventos.push({ tipo: 'itemUsado', usuarioId: p.id, itemId: acao.itemId, vidaCurada: r.efeito!.vidaCurada, manaRestaurada: r.efeito!.manaRestaurada });
         return;
       }
       case 'fugir': {
-        const maisRapido = this.inimigosAtivos().reduce((a, b) =>
-          b.statusFinais().destreza > a.statusFinais().destreza ? b : a,
-        );
-        const conseguiu = chance(this.rng, chanceDeFuga(p, maisRapido));
+        const ativas = this.criaturasAtivas();
+        const ninguemPersegue = ativas.every((c) => c.comportamento === 'presa' || c.comportamento === 'passiva');
+        const maisRapida = ativas.reduce((a, b) => (b.statusFinais().destreza > a.statusFinais().destreza ? b : a));
+        const conseguiu = ninguemPersegue || chance(this.rng, chanceDeFuga(p, maisRapida));
         eventos.push({ tipo: 'fuga', entidadeId: p.id, sucesso: conseguiu });
+        this.estimular('destreza', 1, eventos);
         if (conseguiu) this.encerrar('fuga', eventos);
         return;
       }
     }
   }
 
-  private acaoDoInimigo(inimigo: Inimigo, eventos: EventoBatalha[]): void {
-    const acao = inimigo.escolherAcao(this.rng);
-    if (acao.tipo === 'fugir') {
-      const conseguiu = chance(this.rng, chanceDeFuga(inimigo, this.personagem));
-      eventos.push({ tipo: 'fuga', entidadeId: inimigo.id, sucesso: conseguiu });
-      if (conseguiu) this.fugiram.add(inimigo.id);
+  private ataqueDoJogador(alvo: Criatura, eventos: EventoBatalha[]): void {
+    const p = this.personagem;
+    const observada = this.observadas.has(alvo.id);
+    // Golpes físicos não ferem seres imateriais; a arma de mana do Armado, sim.
+    if (alvo.definicao.imaterial && !this.armaConjurada) {
+      eventos.push({ tipo: 'ataque', atacanteId: p.id, alvoId: alvo.id, dano: 0, critico: false, esquivou: false, imaterial: true });
       return;
     }
-    this.atacar(inimigo, this.personagem, eventos);
+    const bonusCritico = observada && p.temPassiva('instinto_predatorio') ? BONUS_INSTINTO : 0;
+    const multiplicadorDano =
+      observada && p.temHabilidade('analise') ? 1 + BONUS_PONTO_FRACO + (p.habilidadeEspecial.nivel - 1) * 0.05 : 1;
+    const r = calcularAtaque(p, alvo, this.rng, { bonusCritico, multiplicadorDano });
+    const dano = alvo.receberDano(r.dano);
+    if (p.conhece('golpe_preciso')) p.praticar('golpe_preciso', 0.5);
+    eventos.push({ tipo: 'ataque', atacanteId: p.id, alvoId: alvo.id, dano, critico: r.critico, esquivou: r.esquivou });
+    if (!alvo.estaVivo()) eventos.push({ tipo: 'derrotado', entidadeId: alvo.id });
   }
 
-  private atacar(atacante: Personagem | Inimigo, alvo: Personagem | Inimigo, eventos: EventoBatalha[]): void {
-    const r = calcularAtaque(atacante, alvo, this.rng);
-    const dano = alvo.receberDano(r.dano);
-    eventos.push({ tipo: 'ataque', atacanteId: atacante.id, alvoId: alvo.id, dano, critico: r.critico, esquivou: r.esquivou });
+  private conjurar(magiaId: string, alvo: Criatura, eventos: EventoBatalha[]): void {
+    const p = this.personagem;
+    if (!p.conhece(magiaId)) throw new Error('Você não conhece essa magia.');
+    const magia = this.catalogo.magias.exigir(magiaId);
+    const conjurador = { status: p.statusFinais(), afinidades: p.afinidades, maestria: p.maestriaDe(magiaId), passivas: p.passivas };
+    const plano = planejarConjuracao(conjurador, magia);
+
+    let vidaPaga = 0;
+    const falta = Math.max(0, plano.custo - p.manaAtual);
+    if (falta > 0) {
+      // Hemomancia Natural: o vampiro completa a mana que falta com o próprio sangue.
+      if (!p.temPassiva('hemomancia') || p.vidaAtual <= falta * 2) throw new Error('Mana insuficiente.');
+      vidaPaga = p.receberDano(falta * 2);
+    }
+    p.gastarMana(plano.custo - falta);
+    const sobrecarga = plano.danoSobrecarga > 0 ? p.receberDano(plano.danoSobrecarga) : 0;
+    const descontrole = chance(this.rng, plano.chanceDescontrole);
+
+    let dano = 0;
+    if (!descontrole) dano = alvo.receberDano(calcularDanoMagico(conjurador, magia, alvo.statusFinais().defesa, this.rng));
+    p.praticar(magiaId, descontrole ? 0.5 : 1);
+    eventos.push({ tipo: 'magia', conjuradorId: p.id, alvoId: alvo.id, magiaId, dano, custo: plano.custo, vidaPaga, descontrole, sobrecarga });
+    this.estimular('inteligencia', 1.5, eventos);
+    if (p.esgotado) eventos.push({ tipo: 'esgotamento', entidadeId: p.id });
     if (!alvo.estaVivo()) eventos.push({ tipo: 'derrotado', entidadeId: alvo.id });
+    if (!p.estaVivo()) eventos.push({ tipo: 'derrotado', entidadeId: p.id });
+  }
+
+  private acaoDaCriatura(c: Criatura, eventos: EventoBatalha[]): void {
+    const acao = c.escolherAcao(this.rng);
+    if (acao.tipo === 'fugir') {
+      const conseguiu = chance(this.rng, chanceDeFuga(c, this.personagem));
+      eventos.push({ tipo: 'fuga', entidadeId: c.id, sucesso: conseguiu });
+      if (conseguiu) this.fugiram.add(c.id);
+      return;
+    }
+    const p = this.personagem;
+    const r = calcularAtaque(c, p, this.rng);
+    const bruto = this.defendendo ? Math.ceil(r.dano * (p.conhece('guarda') ? 0.35 : 0.5)) : r.dano;
+    const dano = p.receberDano(bruto);
+    eventos.push({ tipo: 'ataque', atacanteId: c.id, alvoId: p.id, dano, critico: r.critico, esquivou: r.esquivou });
+    if (r.esquivou) this.estimular('destreza', 1.5, eventos);
+    else this.estimular('vitalidade', this.defendendo ? 1.5 : 1, eventos);
+    if (!p.estaVivo()) eventos.push({ tipo: 'derrotado', entidadeId: p.id });
+  }
+
+  private recuperarMana(): void {
+    const p = this.personagem;
+    const base = p.statusFinais().recuperacaoMana;
+    p.restaurarMana(p.temHabilidade('folego_interior') ? base * 2 : base);
   }
 
   private verificarFim(eventos: EventoBatalha[]): void {
     if (this._estado !== 'em_andamento') return;
     if (!this.personagem.estaVivo()) this.encerrar('derrota', eventos);
-    else if (this.inimigosAtivos().length === 0) this.encerrar('vitoria', eventos);
+    else if (this.criaturasAtivas().length === 0) {
+      this.encerrar(this.criaturas.some((c) => !c.estaVivo()) ? 'vitoria' : 'dispersou', eventos);
+    }
   }
 
   private encerrar(estado: Exclude<EstadoBatalha, 'em_andamento'>, eventos: EventoBatalha[]): void {
     this._estado = estado;
+    this.personagem.limparEfeitos();
+    this.armaConjurada = false;
     eventos.push(estado === 'vitoria' ? { tipo: 'fim', estado, recompensa: this.entregarRecompensa() } : { tipo: 'fim', estado });
   }
 
-  /** Soma as recompensas dos inimigos derrotados (quem fugiu não dá nada) e entrega ao personagem. */
+  /**
+   * Recompensa das criaturas derrotadas (quem fugiu não dá nada): XP, o valor-base universal
+   * em pontos pela classe de perigo, e as partes que o personagem sabe aproveitar.
+   */
   private entregarRecompensa(): RecompensaBatalha {
-    const total: RecompensaBatalha = { xp: 0, ouro: 0, itens: [], niveisGanhos: 0, itensPerdidos: [] };
-    for (const inimigo of this.inimigos) {
-      if (inimigo.estaVivo()) continue;
-      const r = inimigo.gerarRecompensa(this.rng);
-      total.xp += r.xp;
-      total.ouro += r.ouro;
-      total.itens.push(...r.itens);
-    }
     const p = this.personagem;
-    p.adicionarOuro(total.ouro);
+    const total: RecompensaBatalha = { xp: 0, pontos: 0, partes: [], niveisGanhos: 0, partesPerdidas: [], derrotadas: [] };
+    for (const c of this.criaturas) {
+      if (c.estaVivo()) continue;
+      total.derrotadas.push(c.modeloId);
+      total.xp += c.definicao.xp;
+      total.pontos += dividirRecompensa(valorBasePontos(c.perigo), 1);
+      total.partes.push(...c.extrairPartes(this.rng, (t) => p.conhece(t)));
+      p.registrarDerrota(c.modeloId);
+    }
+    if (p.conhece('caca') && total.partes.length > 0) p.praticar('caca');
+    p.ganharPontos(total.pontos);
     total.niveisGanhos = p.ganharXp(total.xp);
-    for (const drop of total.itens) {
-      if (!p.inventario.adicionar(this.catalogo.itens.exigir(drop.itemId), drop.quantidade)) {
-        total.itensPerdidos.push(drop);
-      }
+    for (const parte of total.partes) {
+      if (!p.inventario.adicionar(this.catalogo.itens.exigir(parte.itemId), parte.quantidade)) total.partesPerdidas.push(parte);
     }
     return total;
   }
