@@ -1,61 +1,109 @@
 import { falha, sucesso, type Resultado } from './resultado';
 import { chance, sortearPonderado, type Rng } from './rng';
 
-export const TIPOS_LOCAL = ['cidade', 'campo', 'masmorra'] as const;
-export type TipoLocal = (typeof TIPOS_LOCAL)[number];
+/**
+ * Locais e biomas (cânone, fonte 01): mana integra o ambiente e cada bioma tem concentração,
+ * recursos e limites próprios. Populações são finitas e se recuperam devagar; nada reaparece infinitamente.
+ */
+export const BIOMAS = ['clareira', 'floresta', 'rio', 'rochedo', 'campo', 'encosta', 'lago'] as const;
+export type Bioma = (typeof BIOMAS)[number];
 
-export interface EncontroPossivel {
-  inimigoId: string;
-  /** Peso relativo no sorteio (quanto maior, mais comum). */
+export interface PopulacaoLocal {
+  criaturaId: string;
+  /** Peso relativo no sorteio quando a população está cheia. */
   peso: number;
+  /** Quantos indivíduos o local sustenta. */
+  maximo: number;
+  /** Quantos indivíduos voltam por dia (migração, nascimentos). */
+  recuperacaoPorDia: number;
+  /** Mais comum à noite (predadores noturnos). */
+  noturno?: boolean;
+}
+
+export interface ColetaPossivel {
+  itemId: string;
+  peso: number;
+  /** Só aparece para quem conhece a técnica (ex.: identificação de flora). */
+  exigeTecnica?: string;
 }
 
 export interface DadosLocal {
   id: string;
   nome: string;
   descricao?: string;
-  tipo: TipoLocal;
+  bioma: Bioma;
   nivelRecomendado?: number;
   /** Ids dos locais para onde se pode ir a partir daqui. */
   conexoes: string[];
-  /** Local seguro não tem encontros (cidades, acampamentos). */
-  seguro?: boolean;
+  /** Horas de caminhada até cada conexão (padrão 3). */
+  horasViagem?: number;
+  /** Concentração de mana do ambiente: multiplica a recuperação de mana no descanso. */
+  mana?: number;
+  /** Há água potável aqui. */
+  agua?: boolean;
+  /** Há um abrigo natural que pode ser preparado (gruta, raízes, saliência). */
+  abrigoNatural?: boolean;
   /** Chance de encontro ao explorar (0 a 1). */
   chanceEncontro?: number;
-  encontros?: EncontroPossivel[];
+  populacoes?: PopulacaoLocal[];
+  coleta?: ColetaPossivel[];
 }
 
 export class Local {
   readonly id: string;
   readonly nome: string;
   readonly descricao: string;
-  readonly tipo: TipoLocal;
+  readonly bioma: Bioma;
   readonly nivelRecomendado: number;
   readonly conexoes: readonly string[];
-  readonly seguro: boolean;
+  readonly horasViagem: number;
+  readonly mana: number;
+  readonly agua: boolean;
+  readonly abrigoNatural: boolean;
   readonly chanceEncontro: number;
-  readonly encontros: readonly EncontroPossivel[];
+  readonly populacoes: readonly PopulacaoLocal[];
+  readonly coleta: readonly ColetaPossivel[];
 
   constructor(dados: DadosLocal) {
     this.id = dados.id;
     this.nome = dados.nome;
     this.descricao = dados.descricao ?? '';
-    this.tipo = dados.tipo;
+    this.bioma = dados.bioma;
     this.nivelRecomendado = dados.nivelRecomendado ?? 1;
     this.conexoes = dados.conexoes;
-    this.seguro = dados.seguro ?? dados.tipo === 'cidade';
-    this.chanceEncontro = this.seguro ? 0 : (dados.chanceEncontro ?? 0.5);
-    this.encontros = this.seguro ? [] : (dados.encontros ?? []);
+    this.horasViagem = dados.horasViagem ?? 3;
+    this.mana = dados.mana ?? 1;
+    this.agua = dados.agua ?? false;
+    this.abrigoNatural = dados.abrigoNatural ?? false;
+    this.chanceEncontro = dados.chanceEncontro ?? 0.5;
+    this.populacoes = dados.populacoes ?? [];
+    this.coleta = dados.coleta ?? [];
   }
 
   conectaCom(localId: string): boolean {
     return this.conexoes.includes(localId);
   }
 
-  /** Ao explorar: retorna o id do inimigo encontrado, ou null se nada aconteceu. */
-  sortearEncontro(rng: Rng): string | null {
-    if (this.encontros.length === 0 || !chance(rng, this.chanceEncontro)) return null;
-    return sortearPonderado(rng, this.encontros.map((e) => ({ valor: e.inimigoId, peso: e.peso }))) ?? null;
+  /**
+   * Sorteia uma criatura conforme a população atual (quanto menos indivíduos, mais raro).
+   * À noite os encontros são mais frequentes e os noturnos pesam o dobro. Retorna null se nada aconteceu.
+   */
+  sortearEncontro(rng: Rng, populacaoAtual: (criaturaId: string) => number, noite = false): string | null {
+    const chanceFinal = Math.min(0.95, this.chanceEncontro * (noite ? 1.5 : 1));
+    if (!chance(rng, chanceFinal)) return null;
+    const opcoes = this.populacoes.map((p) => ({
+      valor: p.criaturaId,
+      peso: p.peso * (populacaoAtual(p.criaturaId) / p.maximo) * (noite && p.noturno ? 2 : 1),
+    }));
+    return sortearPonderado(rng, opcoes) ?? null;
+  }
+
+  /** Sorteia o que se encontra ao coletar, conforme as técnicas conhecidas. */
+  sortearColeta(rng: Rng, conheceTecnica: (id: string) => boolean): string | null {
+    const opcoes = this.coleta
+      .filter((c) => !c.exigeTecnica || conheceTecnica(c.exigeTecnica))
+      .map((c) => ({ valor: c.itemId, peso: c.peso }));
+    return sortearPonderado(rng, opcoes) ?? null;
   }
 }
 
@@ -78,6 +126,12 @@ export class Mundo {
 
   obter(id: string): Local | undefined {
     return this.locais.get(id);
+  }
+
+  exigir(id: string): Local {
+    const l = this.locais.get(id);
+    if (!l) throw new Error(`Local desconhecido: ${id}`);
+    return l;
   }
 
   todos(): Local[] {

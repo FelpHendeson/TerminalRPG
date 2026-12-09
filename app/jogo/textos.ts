@@ -1,0 +1,67 @@
+import { NOME_ATRIBUTO, type Catalogo, type EventoBatalha, type Jornada } from '../../lib/game';
+
+/** Narra um evento de combate em uma frase. */
+export function textoEvento(ev: EventoBatalha, j: Jornada, catalogo: Catalogo): string {
+  const p = j.personagem;
+  const nome = (id: string) => {
+    if (id === p.id) return 'Você';
+    const c = j.batalha?.criaturas.find((x) => x.id === id);
+    if (!c) return 'Algo';
+    return p.bestiario[c.modeloId]?.observada ? c.nome : 'A criatura';
+  };
+  switch (ev.tipo) {
+    case 'ataque': {
+      const quem = nome(ev.atacanteId);
+      const voce = ev.atacanteId === p.id;
+      if (ev.imaterial) return 'Seu golpe atravessa a criatura sem efeito. Algo imaterial não se fere assim.';
+      if (ev.esquivou) return voce ? `${nome(ev.alvoId)} se esquiva do seu golpe.` : `Você se esquiva de ${quem.toLowerCase()}.`;
+      const crit = ev.critico ? ' Golpe crítico!' : '';
+      return voce ? `Você acerta ${nome(ev.alvoId).toLowerCase()}: ${ev.dano} de dano.${crit}` : `${quem} acerta você: ${ev.dano} de dano.${crit}`;
+    }
+    case 'magia': {
+      const m = catalogo.magias.exigir(ev.magiaId).nome;
+      const extras = [
+        ev.vidaPaga ? `Hemomancia: ${ev.vidaPaga} de vida no lugar da mana.` : '',
+        ev.sobrecarga ? `Sobrecarga: você perde ${ev.sobrecarga} de vida.` : '',
+      ].filter(Boolean).join(' ');
+      if (ev.descontrole) return `${m} sai do controle e se desfaz (−${ev.custo} mana). ${extras}`.trim();
+      return `${m} atinge o alvo: ${ev.dano} de dano (−${ev.custo} mana). ${extras}`.trim();
+    }
+    case 'observacao':
+      return ev.analisada
+        ? `Você analisa a criatura com atenção${ev.xp ? ` (+${ev.xp} XP)` : ''}. Ponto fraco revelado.`
+        : `Você observa os movimentos da criatura${ev.xp ? ` (+${ev.xp} XP)` : ''}.`;
+    case 'defesa':
+      return 'Você assume uma postura defensiva.';
+    case 'habilidade':
+      return `Armado: uma arma de mana pura se forma em suas mãos (+${ev.bonusAtaque} de ataque).`;
+    case 'itemUsado': {
+      const it = catalogo.itens.exigir(ev.itemId).nome;
+      return `Você usa ${it}${ev.vidaCurada ? `: +${ev.vidaCurada} de vida` : ''}${ev.manaRestaurada ? `, +${ev.manaRestaurada} de mana` : ''}.`;
+    }
+    case 'fuga':
+      if (ev.entidadeId === p.id) return ev.sucesso ? 'Você consegue escapar.' : 'Você tenta fugir, mas não consegue.';
+      return ev.sucesso ? `${nome(ev.entidadeId)} foge.` : `${nome(ev.entidadeId)} tenta fugir, sem sucesso.`;
+    case 'atributoSubiu':
+      return `${NOME_ATRIBUTO[ev.atributo]} aumentou (+${ev.quantidade}).`;
+    case 'esgotamento':
+      return 'Esgotamento: sua mana acabou e o corpo pesa.';
+    case 'derrotado':
+      return ev.entidadeId === p.id ? 'Você cai.' : `${nome(ev.entidadeId)} foi derrotada.`;
+    case 'fim':
+      switch (ev.estado) {
+        case 'vitoria':
+          return `Vitória. +${ev.recompensa?.xp ?? 0} XP, +${ev.recompensa?.pontos ?? 0} pontos.`;
+        case 'fuga':
+          return 'Você saiu do combate.';
+        case 'dispersou':
+          return 'A criatura fugiu.';
+        case 'derrota':
+          return 'Tudo escurece.';
+      }
+  }
+}
+
+export function formatarHora(h: number): string {
+  return `${String(h).padStart(2, '0')}:00`;
+}

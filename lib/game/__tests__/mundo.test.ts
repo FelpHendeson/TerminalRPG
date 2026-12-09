@@ -1,46 +1,52 @@
 import { describe, expect, it } from 'vitest';
-import { Catalogo, Inimigo, Mundo, rngFixo } from '../index';
+import { Catalogo, Criatura, Mundo, rngFixo } from '../index';
 import { criarMundo, lobo } from './fixtures';
 
 describe('Local e Mundo', () => {
-  it('cidade é segura e não tem encontros', () => {
-    const vila = criarMundo().obter('vila')!;
-    expect(vila.seguro).toBe(true);
-    expect(vila.sortearEncontro(rngFixo(0))).toBeNull();
+  it('sem chance de encontro, nada aparece', () => {
+    const clareira = criarMundo().obter('clareira')!;
+    expect(clareira.sortearEncontro(rngFixo(0), () => 1)).toBeNull();
   });
 
-  it('sorteia encontro conforme a chance', () => {
+  it('sorteia encontro conforme a população atual', () => {
     const floresta = criarMundo().obter('floresta')!;
-    expect(floresta.sortearEncontro(rngFixo(0))).toBe('lobo');
+    expect(floresta.sortearEncontro(rngFixo(0), () => 2)).toBe('lobo');
+    expect(floresta.sortearEncontro(rngFixo(0), () => 0)).toBeNull();
   });
 
   it('rejeita conexão para local inexistente', () => {
-    expect(() => new Mundo([{ id: 'a', nome: 'A', tipo: 'campo', conexoes: ['b'] }])).toThrow(/inexistente/);
+    expect(() => new Mundo([{ id: 'a', nome: 'A', bioma: 'campo', conexoes: ['b'] }])).toThrow(/inexistente/);
   });
 
-  it('catálogo rejeita loot com item inexistente', () => {
-    expect(() => new Catalogo({ inimigos: [lobo] })).toThrow(/pele_lobo/);
+  it('catálogo rejeita parte com item inexistente', () => {
+    expect(() => new Catalogo({ criaturas: [lobo] })).toThrow(/carne/);
   });
 });
 
-describe('Inimigo', () => {
+describe('Criatura', () => {
   it('cada instância tem id próprio e guarda o modelo', () => {
-    const a = new Inimigo(lobo);
-    const b = new Inimigo(lobo);
+    const a = new Criatura(lobo);
+    const b = new Criatura(lobo);
     expect(a.id).not.toBe(b.id);
     expect(a.modeloId).toBe('lobo');
   });
 
-  it('covarde tenta fugir com pouca vida', () => {
-    const covarde = new Inimigo({ ...lobo, comportamento: 'covarde' });
-    covarde.receberDano(covarde.vidaAtual - 1);
-    expect(covarde.escolherAcao(rngFixo(0))).toEqual({ tipo: 'fugir' });
-    expect(new Inimigo(lobo).escolherAcao(rngFixo(0))).toEqual({ tipo: 'atacar' });
+  it('presa foge quando ferida; predador segue atacando', () => {
+    const presa = new Criatura({ ...lobo, comportamento: 'presa' });
+    presa.receberDano(presa.vidaAtual - 1);
+    expect(presa.escolherAcao(rngFixo(0))).toEqual({ tipo: 'fugir' });
+    expect(new Criatura(lobo).escolherAcao(rngFixo(0))).toEqual({ tipo: 'atacar' });
   });
 
-  it('gera recompensa com loot', () => {
-    expect(new Inimigo(lobo).gerarRecompensa(rngFixo(0))).toEqual({
-      xp: 120, ouro: 3, itens: [{ itemId: 'pele_lobo', quantidade: 2 }],
-    });
+  it('vida própria da espécie substitui a fórmula padrão', () => {
+    const c = new Criatura({ ...lobo, vida: 14 });
+    expect(c.statusFinais().vidaMax).toBe(14);
+    expect(c.vidaAtual).toBe(14);
+  });
+
+  it('só extrai partes que exigem técnica de quem a conhece', () => {
+    const c = new Criatura(lobo);
+    expect(c.extrairPartes(rngFixo(0), () => false)).toEqual([{ itemId: 'carne', quantidade: 1 }]);
+    expect(c.extrairPartes(rngFixo(0), () => true)).toHaveLength(2);
   });
 });

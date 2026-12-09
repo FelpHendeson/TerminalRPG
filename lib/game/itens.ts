@@ -12,7 +12,7 @@ interface DadosItemComum {
   nome: string;
   descricao?: string;
   raridade?: Raridade;
-  /** Valor em ouro (base para compra e venda). */
+  /** Valor de referência em pontos do Sistema (para mercado, em fases futuras). */
   valor?: number;
 }
 
@@ -24,7 +24,15 @@ export interface DadosEquipamento extends DadosItemComum {
 }
 
 /** Efeitos de consumíveis. Para um efeito novo, acrescente um caso aqui e em aplicarEfeito. */
-export type EfeitoConsumivel = { tipo: 'curarVida'; valor: number } | { tipo: 'restaurarMana'; valor: number };
+export type EfeitoConsumivel =
+  | { tipo: 'curarVida'; valor: number }
+  | { tipo: 'restaurarMana'; valor: number }
+  /** Reduz a fome (sobe a saciedade). */
+  | { tipo: 'saciar'; valor: number }
+  /** Reduz a sede. */
+  | { tipo: 'hidratar'; valor: number }
+  /** Dano a quem consome (ex.: comida crua ou suspeita). */
+  | { tipo: 'ferir'; valor: number };
 
 export interface DadosConsumivel extends DadosItemComum {
   tipo: 'consumivel';
@@ -94,9 +102,13 @@ export class Equipamento extends Item {
   }
 }
 
+/** O que um consumível fez. Saciar e hidratar são aplicados por quem tem necessidades (o Personagem). */
 export interface ResultadoUso {
   vidaCurada: number;
   manaRestaurada: number;
+  saciar: number;
+  hidratar: number;
+  dano: number;
 }
 
 export class Consumivel extends Item {
@@ -110,7 +122,7 @@ export class Consumivel extends Item {
 
   /** Aplica os efeitos no alvo. Quem chama é responsável por tirar o item do inventário. */
   usar(alvo: Entidade): ResultadoUso {
-    const resultado: ResultadoUso = { vidaCurada: 0, manaRestaurada: 0 };
+    const resultado: ResultadoUso = { vidaCurada: 0, manaRestaurada: 0, saciar: 0, hidratar: 0, dano: 0 };
     for (const efeito of this.efeitos) {
       switch (efeito.tipo) {
         case 'curarVida':
@@ -118,6 +130,15 @@ export class Consumivel extends Item {
           break;
         case 'restaurarMana':
           resultado.manaRestaurada += alvo.restaurarMana(efeito.valor);
+          break;
+        case 'saciar':
+          resultado.saciar += efeito.valor;
+          break;
+        case 'hidratar':
+          resultado.hidratar += efeito.valor;
+          break;
+        case 'ferir':
+          resultado.dano += alvo.receberDano(efeito.valor);
           break;
       }
     }
