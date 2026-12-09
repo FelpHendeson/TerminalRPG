@@ -40,6 +40,7 @@ export const ITENS: DadosItem[] = [
   { id: 'faca_presa', tipo: 'equipamento', nome: 'Faca de presa', slot: 'arma', descricao: 'Presa de lobo encaixada num cabo de galho.', bonus: [{ alvo: 'ataque', tipo: 'plano', valor: 7 }, { alvo: 'critico', tipo: 'plano', valor: 0.03 }] },
   { id: 'lanca_cristal', tipo: 'equipamento', nome: 'Lança de ponta cristalina', slot: 'arma', nivelMinimo: 5, descricao: 'A lasca cristalina guarda um resto de mana na ponta.', bonus: [{ alvo: 'ataque', tipo: 'plano', valor: 11 }, { alvo: 'vazao', tipo: 'plano', valor: 1 }] },
   { id: 'pocao_cura', tipo: 'consumivel', nome: 'Preparado cicatrizante', descricao: 'Ervas fixadas com seiva reativa. Fecha ferimentos depressa.', efeitos: [{ tipo: 'curarVida', valor: 45 }] },
+  { id: 'aco_de_alma', tipo: 'material', nome: 'Aço de Alma', descricao: 'Metal com energia espiritual fixada na estrutura. Surge onde essa energia é abundante. Três porções bastam para uma Forja Guiada.' },
   { id: 'tonico_mana', tipo: 'consumivel', nome: 'Tônico de mana', descricao: 'Musgo luminoso concentrado. Enche a reserva de mana.', efeitos: [{ tipo: 'restaurarMana', valor: 35 }] },
 ];
 
@@ -53,13 +54,13 @@ export const CRIATURAS: DadosCriatura[] = [
     partes: [{ itemId: 'carne_crua', min: 1, max: 1 }, { itemId: 'couro_pequeno', min: 1, max: 1, exigeTecnica: 'caca' }],
   },
   {
-    id: 'lebre_chifruda', nome: 'Lebre de chifre curto', origem: 'nativa_material', perigo: 'insignificante', comportamento: 'presa', nivel: 1, vida: 18,
+    id: 'lebre_chifruda', nome: 'Lebre de chifre curto', origem: 'nativa_material', perigo: 'insignificante', comportamento: 'presa', nivel: 1, vida: 18, contrato: 'besta',
     descricao: 'Lebre com um pequeno chifre de mana na testa. Foge rápido, mas chifra quem a encurrala.',
     atributos: { forca: 2, destreza: 5, vitalidade: 1 }, xp: 7, pontoFraco: 'Hesita antes de mudar de direção.',
     partes: [{ itemId: 'carne_crua', min: 1, max: 2 }, { itemId: 'couro_pequeno', min: 1, max: 1, exigeTecnica: 'caca' }],
   },
   {
-    id: 'cervo_veios', nome: 'Cervo de veios luminosos', origem: 'nativa_material', perigo: 'comum', comportamento: 'presa', nivel: 3, vida: 45,
+    id: 'cervo_veios', nome: 'Cervo de veios luminosos', origem: 'nativa_material', perigo: 'comum', comportamento: 'presa', nivel: 3, vida: 45, contrato: 'besta',
     descricao: 'Herbívoro de mana: veios claros correm sob o pelo. Pacífico, mas se defende com vigor.',
     atributos: { forca: 4, destreza: 5, vitalidade: 4 }, xp: 18, pontoFraco: 'Os veios apagam por um instante antes de cada investida.',
     partes: [{ itemId: 'carne_crua', min: 2, max: 3 }, { itemId: 'couro_pequeno', min: 1, max: 2, exigeTecnica: 'caca' }],
@@ -71,7 +72,7 @@ export const CRIATURAS: DadosCriatura[] = [
     partes: [{ itemId: 'carne_crua', min: 1, max: 1 }],
   },
   {
-    id: 'lobo_nativo', nome: 'Lobo nativo', origem: 'nativa_material', perigo: 'comum', comportamento: 'predador', nivel: 3, vida: 50,
+    id: 'lobo_nativo', nome: 'Lobo nativo', origem: 'nativa_material', perigo: 'comum', comportamento: 'predador', nivel: 3, vida: 50, contrato: 'besta',
     descricao: 'Predador territorial de sentidos apurados. Caça mais à noite.',
     atributos: { forca: 5, destreza: 5, vitalidade: 3 }, xp: 20, pontoFraco: 'Ataca sempre pelo flanco esquerdo.',
     partes: [{ itemId: 'carne_crua', min: 1, max: 2 }, { itemId: 'presa_lobo', min: 1, max: 2, exigeTecnica: 'caca' }],
@@ -97,7 +98,7 @@ export const CRIATURAS: DadosCriatura[] = [
     trocas: ['lasca_pedra', 'erva_cicatrizante', 'galho_robusto', 'casca_protetora', 'seiva_reativa'],
   },
   {
-    id: 'fogo_fatuo', nome: 'Espírito errante', origem: 'nativa_espiritual', perigo: 'comum', comportamento: 'passiva', nivel: 4, vida: 30, imaterial: true,
+    id: 'fogo_fatuo', nome: 'Espírito errante', origem: 'nativa_espiritual', perigo: 'comum', comportamento: 'passiva', nivel: 4, vida: 30, imaterial: true, contrato: 'espiritual',
     descricao: 'Uma luz que vaga entre as árvores. Existência espiritual nativa; golpes comuns a atravessam.',
     atributos: { destreza: 8, inteligencia: 6, vitalidade: 2 }, xp: 24, pontoFraco: 'Só mana a fere.',
     partes: [],
@@ -109,7 +110,7 @@ export const CRIATURAS: DadosCriatura[] = [
     partes: [{ itemId: 'carne_crua', min: 2, max: 3 }, { itemId: 'presa_lobo', min: 2, max: 3, exigeTecnica: 'caca' }],
   },
   {
-    id: 'pegaso', nome: 'Pégaso', origem: 'nativa_material', perigo: 'perigosa', comportamento: 'passiva', nivel: 12, vida: 200,
+    id: 'pegaso', nome: 'Pégaso', origem: 'nativa_material', perigo: 'perigosa', comportamento: 'passiva', nivel: 12, vida: 200, contrato: 'besta',
     descricao: 'Fauna sobrenatural anterior à chegada humana. Pousa no lago ao entardecer. Observar já é um privilégio.',
     atributos: { forca: 12, destreza: 16, inteligencia: 8, vitalidade: 12 }, xp: 120, pontoFraco: 'Nenhum que você consiga explorar.',
     partes: [],
@@ -211,7 +212,10 @@ export const LOCAIS: DadosLocal[] = [
       { criaturaId: 'urso_casca', peso: 2, maximo: 1, recuperacaoPorDia: 1 },
       { criaturaId: 'lobo_nativo', peso: 3, maximo: 3, recuperacaoPorDia: 1, noturno: true },
     ],
-    coleta: [{ itemId: 'musgo_luminoso', peso: 3 }, { itemId: 'casca_protetora', peso: 1 }, { itemId: 'cogumelo_pintado', peso: 2 }],
+    coleta: [
+      { itemId: 'musgo_luminoso', peso: 3 }, { itemId: 'casca_protetora', peso: 1 }, { itemId: 'cogumelo_pintado', peso: 2 },
+      { itemId: 'aco_de_alma', peso: 1, exigeTecnica: 'identificacao' },
+    ],
   },
   {
     id: 'lago_espelhado', nome: 'Lago Espelhado', bioma: 'lago', nivelRecomendado: 5, agua: true, mana: 1.5,
@@ -222,7 +226,7 @@ export const LOCAIS: DadosLocal[] = [
       { criaturaId: 'cervo_veios', peso: 3, maximo: 3, recuperacaoPorDia: 1 },
       { criaturaId: 'serpente_riacho', peso: 2, maximo: 2, recuperacaoPorDia: 1 },
     ],
-    coleta: [{ itemId: 'musgo_luminoso', peso: 4 }, { itemId: 'raiz_amarga', peso: 1 }],
+    coleta: [{ itemId: 'musgo_luminoso', peso: 4 }, { itemId: 'raiz_amarga', peso: 1 }, { itemId: 'aco_de_alma', peso: 1, exigeTecnica: 'identificacao' }],
   },
 ];
 
@@ -276,6 +280,7 @@ export const TECNICAS: DadosTecnica[] = [
   { id: 'golpe_preciso', nome: 'Golpe preciso', categoria: 'combate', descricao: 'Mais chance de crítico, crescendo com a maestria.' },
   { id: 'guarda', nome: 'Guarda', categoria: 'combate', descricao: 'Defender reduz 65% do dano em vez de 50%.' },
   { id: 'transformacao', nome: 'Transformação racial', categoria: 'racial', descricao: 'Manifestar o corpo espiritual. A maestria abre caminho para a evolução racial.' },
+  { id: 'vinculos', nome: 'Vínculos e contratos', categoria: 'magia', descricao: 'Propor contratos a bestas (com comida) e a espíritos (com mana). Ninguém é obrigado a aceitar.' },
   { id: 'culinaria', nome: 'Culinária de acampamento', categoria: 'oficio', descricao: 'Cozinhar o que se caça e coleta, num abrigo com fogo.' },
   { id: 'curtimento', nome: 'Curtimento', categoria: 'oficio', descricao: 'Tratar couro e costurar proteções simples.' },
   { id: 'forja_primitiva', nome: 'Forja primitiva', categoria: 'oficio', descricao: 'Transformar presas, pedras e cristais em armas.' },
@@ -316,6 +321,8 @@ export const LIVROS: DadosLivro[] = [
     descricao: `Terceira aba. Dividir a conjuração de ${NOMES_ELEMENTO[e].toLowerCase()} em várias projeções controladas.`,
     tecnicas: [`rajada_${e}`], requisitos: [`lanca_${e}`],
   })),
+  { id: 'livro_vinculos', nome: 'Fundamentos de Vínculos e Contratos', categoria: 'magia', aba: 3, preco: 70, nivelMinimo: 6,
+    descricao: 'Terceira aba. Condições, custo, autonomia e dissolução de contratos com bestas e espíritos.', tecnicas: ['vinculos'], requisitos: ['identificacao'] },
   { id: 'livro_culinaria', nome: 'Culinária de Acampamento', categoria: 'oficios', preco: 10,
     descricao: 'Assar, ferver e conservar com o que a mata oferece.', tecnicas: ['culinaria'] },
   { id: 'livro_curtimento', nome: 'Curtimento e Costura', categoria: 'oficios', preco: 18,

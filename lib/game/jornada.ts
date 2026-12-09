@@ -4,11 +4,17 @@ import type { Catalogo } from './catalogo';
 import { Criatura, type DadosCriatura } from './criatura';
 import type { Mundo } from './local';
 import { NOMES_ELEMENTO } from './afinidade';
+import {
+  ACO_DE_ALMA, ACO_NECESSARIO, ajustarVinculo, formaVerdadeira, HABILIDADE_DA_ARMA, NOMES_FORMA_ARMA, novaArmaDaAlma, obterCena,
+  prontaLiberacaoSuperior, prontaPrimeiraLiberacao, proximaCena, uniaoPossivel, type CenaInterior,
+} from './alma';
+import { CUSTO_MANA_CONTRATO_ESPIRITUAL, novoCompanheiro, TECNICA_VINCULOS } from './contratos';
 import { planejarConjuracao } from './magia';
 import { chanceExtraOficio, type DadosReceita } from './oficios';
 import { indicePerigo } from './perigo';
 import { Personagem, TECNICA_TRANSFORMACAO, type DadosPersonagemSalvos } from './personagem';
 import { CUSTO_FORMA, NOMES_FORMA, nomeVariante } from './racas';
+import { ATRIBUTOS_BASE } from './atributos';
 import { falha, sucesso, type Resultado } from './resultado';
 import { chance, rngPadrao, type Rng } from './rng';
 
@@ -28,6 +34,10 @@ export const XP = {
   criar: 4,
   negociar: 10,
   evolucao: 60,
+  forja: 40,
+  cena: 6,
+  contrato: 30,
+  despertar: 0,
 } as const;
 
 /** Atenção acumulada a partir da qual uma Bênção Elemental pode (ou não) ser concedida. */
@@ -87,6 +97,8 @@ export interface JornadaSalva {
   encontro: Encontro | null;
   log: Mensagem[];
   salvoEm: string;
+  /** Cena do mundo interior aguardando resposta. */
+  cenaPendente?: string | null;
 }
 
 const LIMITE_LOG = 80;
@@ -100,6 +112,7 @@ export class Jornada {
   diasSobrevividos: number;
   encontro: Encontro | null = null;
   batalha: Batalha | null = null;
+  cenaPendente: string | null = null;
   log: Mensagem[] = [];
   private proximoId = 1;
 
@@ -118,6 +131,7 @@ export class Jornada {
     this.diasSobrevividos = estado?.diasSobrevividos ?? 0;
     this.encontro = estado?.encontro ?? null;
     this.log = estado?.log ?? [];
+    this.cenaPendente = estado?.cenaPendente ?? null;
     this.proximoId = this.log.reduce((m, l) => Math.max(m, l.id), 0) + 1;
   }
 
@@ -149,7 +163,11 @@ export class Jornada {
 
   /** Há uma situação que impede outras ações (encontro ou combate). */
   get ocupado(): boolean {
-    return this.encontro !== null || (this.batalha !== null && this.batalha.estado === 'em_andamento');
+    return this.encontro !== null || this.cenaPendente !== null || (this.batalha !== null && this.batalha.estado === 'em_andamento');
+  }
+
+  get cena(): CenaInterior | null {
+    return this.cenaPendente ? obterCena(this.cenaPendente) ?? null : null;
   }
 
   populacao(localId: string, criaturaId: string): number {
@@ -225,6 +243,11 @@ export class Jornada {
     }
     this.diasSobrevividos++;
     this.personagem.contar('diasSobrevividos');
+    const comp = this.personagem.companheiro;
+    if (comp?.tipo === 'besta') {
+      comp.saciedade = Math.max(0, comp.saciedade - 20);
+      if (comp.saciedade === 0) this.registrar('perigo', 'Seu companheiro está faminto e não vai lutar até comer.');
+    }
     this.talvezConcederBencao();
     if (this.personagem.conhece('sobrevivencia_basica')) this.personagem.praticar('sobrevivencia_basica');
     this.registrar('sucesso', `Dia ${this.tempo.dia}. Você sobreviveu a mais uma noite em Aurorus.`);
@@ -355,7 +378,13 @@ export class Jornada {
     return !!c && !!c.inteligente && !!c.faccao;
   }
 
-  responderEncontro(resposta: 'observar' | 'atacar' | 'recuar' | 'negociar'): Resultado {
+  /** Dá para propor contrato à criatura do encontro atual? */
+  podeContratar(): boolean {
+    const c = this.criaturaDoEncontro();
+    return !!c?.contrato && this.personagem.conhece(TECNICA_VINCULOS) && !this.personagem.companheiro;
+  }
+
+  responderEncontro(resposta: 'observar' | 'atacar' | 'recuar' | 'negociar' | 'contrato'): Resultado {
     if (!this.encontro) return falha('Não há nenhum encontro agora.');
     const c = this.catalogo.criaturas.exigir(this.encontro.criaturaId);
     const p = this.personagem;
@@ -380,6 +409,8 @@ export class Jornada {
       }
       case 'negociar':
         return this.negociar(c);
+      case 'contrato':
+        return this.proporContrato(c);
       case 'atacar': {
         this.encontro = null;
         if (c.faccao) p.alterarReputacao(c.faccao, -2);
@@ -443,6 +474,72 @@ export class Jornada {
     return sucesso;
   }
 
+  /**
+   * Contrato: bestas aceitam depois de uma oferta de comida; espíritos, de uma oferta de mana.
+   * A chance cresce com o conhecimento da criatura e a maestria em vínculos. Ninguém é forçado.
+   */
+  private proporContrato(c: DadosCriatura): Resultado {
+    const p = this.personagem;
+    if (!c.contrato) return falha('Essa criatura não aceita contratos.');
+    if (!p.conhece(TECNICA_VINCULOS)) return falha('Você não sabe estabelecer contratos.');
+    if (p.companheiro) return falha('Você já tem um companheiro contratado.');
+    if (c.contrato === 'besta') {
+      const oferta = ['carne_assada', 'carne_crua', 'fruta_azulada', 'raiz_amarga'].find((id) => p.inventario.possui(id));
+      if (!oferta) return falha('Bestas precisam de uma oferta de comida.');
+      p.inventario.remover(oferta);
+    } else if (!p.gastarMana(CUSTO_MANA_CONTRATO_ESPIRITUAL)) {
+      return falha(`Espíritos pedem uma oferta de mana (${CUSTO_MANA_CONTRATO_ESPIRITUAL}).`);
+    }
+    this.passarTempo(1);
+    if (!p.estaVivo()) return sucesso;
+    const reg = p.bestiario[c.id];
+    const conhecimento = reg?.analisada ? 0.15 : reg?.observada ? 0.05 : 0;
+    const dificuldade = indicePerigo(c.perigo) * 0.12;
+    const prob = Math.min(0.85, Math.max(0.05, 0.3 + conhecimento + p.maestriaDe(TECNICA_VINCULOS) * 0.006 - dificuldade));
+    p.praticar(TECNICA_VINCULOS, 1.5);
+    this.encontro = null;
+    if (chance(this.rng, prob)) {
+      p.companheiro = novoCompanheiro(c.id, c.contrato, this.tempo.dia);
+      const pops = (this.populacoes[this.local.id] ??= {});
+      pops[c.id] = Math.max(0, (pops[c.id] ?? 0) - 1);
+      this.registrar('sistema', `Contrato firmado: ${c.nome} aceita seguir com você. Ele mantém vontade e necessidades próprias.`);
+      this.ganharXp(XP.contrato);
+      return sucesso;
+    }
+    this.registrar('info', `${c.nome} aceita a oferta, mas não o vínculo. Vai embora sem pressa.`);
+    return sucesso;
+  }
+
+  alimentarCompanheiro(itemId: string): Resultado {
+    const p = this.personagem;
+    const comp = p.companheiro;
+    if (!comp || comp.tipo !== 'besta') return falha('Você não tem uma besta contratada.');
+    const item = p.inventario.obter(itemId);
+    if (!item || !['carne_assada', 'carne_crua', 'fruta_azulada', 'raiz_amarga'].includes(itemId)) return falha('Isso não serve de alimento para ele.');
+    p.inventario.remover(itemId);
+    comp.saciedade = Math.min(100, comp.saciedade + (itemId.startsWith('carne') ? 45 : 25));
+    this.registrar('info', `Você alimenta seu companheiro com ${item.nome.toLowerCase()}.`);
+    return sucesso;
+  }
+
+  nomearCompanheiro(apelido: string): Resultado {
+    const comp = this.personagem.companheiro;
+    if (!comp) return falha('Você não tem companheiro.');
+    const nome = apelido.trim().slice(0, 24);
+    comp.apelido = nome || null;
+    return sucesso;
+  }
+
+  /** Desfaz o contrato de comum acordo: o companheiro volta à natureza. */
+  desfazerContrato(): Resultado {
+    const p = this.personagem;
+    if (!p.companheiro) return falha('Você não tem companheiro.');
+    const nome = this.catalogo.criaturas.obter(p.companheiro.criaturaId)?.nome ?? 'O companheiro';
+    p.companheiro = null;
+    this.registrar('info', `${nome} segue o próprio caminho. O vínculo se desfaz sem rancor.`);
+    return sucesso;
+  }
+
   // ---------- Combate ----------
 
   private iniciarBatalha(dados: DadosCriatura): void {
@@ -479,6 +576,7 @@ export class Jornada {
           const partes = r.partes.map((x) => `${x.quantidade}× ${this.catalogo.itens.exigir(x.itemId).nome}`).join(', ');
           this.registrar('sucesso', `Vitória. +${r.xp} XP, +${r.pontos} pontos${partes ? `, partes: ${partes}` : ''}.`);
           if (r.niveisGanhos > 0) this.registrar('sucesso', `Nível ${this.personagem.nivel} alcançado.`);
+          if (r.companheiroSubiu) this.registrar('sucesso', `Seu companheiro chegou ao nível ${r.companheiroSubiu}.`);
         }
         this.passarTempo(1);
         this.checarTitulos();
@@ -752,6 +850,145 @@ export class Jornada {
     return sucesso;
   }
 
+  // ---------- Arma da Alma, mundo interior e Modo União ----------
+
+  /**
+   * Forja Guiada: com Aço de Alma suficiente, o ferreiro entra num estado de piloto automático e o resultado
+   * é sempre uma espada neutra, selada. O portador infunde a própria espiritualidade e cria o vínculo.
+   */
+  forjarArmaDaAlma(): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    const p = this.personagem;
+    if (p.armaDaAlma) return falha('Você já tem uma Arma da Alma vinculada.');
+    if (!p.conhece('forja_primitiva')) return falha('É preciso saber forjar para trabalhar o Aço de Alma.');
+    if (!this.temAbrigoAqui) return falha('Precisa de um abrigo montado aqui para a forja.');
+    if (!p.inventario.possui(ACO_DE_ALMA, ACO_NECESSARIO)) return falha(`São necessárias ${ACO_NECESSARIO} porções de Aço de Alma.`);
+    if (p.manaAtual < Math.ceil(p.statusFinais().manaMax * 0.5)) return falha('Infundir a própria espiritualidade exige ao menos metade da mana.');
+    p.inventario.remover(ACO_DE_ALMA, ACO_NECESSARIO);
+    p.gastarMana(Math.ceil(p.statusFinais().manaMax * 0.5));
+    this.passarTempo(6);
+    if (!p.estaVivo()) return sucesso;
+    p.armaDaAlma = novaArmaDaAlma(this.tempo.dia);
+    p.armaEmpunhada = true;
+    p.praticar('forja_primitiva', 3);
+    this.registrar('info', 'Ao começar a forja, suas mãos se movem sozinhas, como se o metal guiasse cada golpe. Você só percebe o tempo passar quando termina.');
+    this.registrar('sistema', 'Arma da Alma vinculada. Estado: selada. Uma espada neutra, sem adornos; o tamanho responde à sua mana.');
+    this.ganharXp(XP.forja);
+    return sucesso;
+  }
+
+  /** Meditar com a arma: entrar no mundo interior e encontrar o espírito. */
+  meditar(): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    const p = this.personagem;
+    const a = p.armaDaAlma;
+    if (!a) return falha('Sem uma Arma da Alma não há com quem se encontrar no mundo interior.');
+    if (a.nomePendente) return falha('O espírito espera ser chamado pelo nome.');
+    if (p.necessidades.energia < 10) return falha('Você está exausto demais para se concentrar.');
+    this.passarTempo(2);
+    if (!p.estaVivo()) return sucesso;
+    p.alterarNecessidade('energia', -5);
+    this.cenaPendente = proximaCena(a, this.rng).id;
+    return sucesso;
+  }
+
+  responderCena(indice: number): Resultado {
+    const p = this.personagem;
+    const a = p.armaDaAlma;
+    const cena = this.cena;
+    if (!a || !cena) return falha('Não há nada acontecendo no mundo interior.');
+    const opcao = cena.opcoes[indice];
+    if (!opcao) return falha('Opção inválida.');
+    // Repetir uma cena ainda importa, mas pesa menos que a primeira vez.
+    const repetida = a.cenas.includes(cena.id);
+    const fator = repetida ? 0.4 : 1;
+    const delta = Object.fromEntries(Object.entries(opcao.efeito).map(([k, v]) => [k, (v ?? 0) > 0 ? (v ?? 0) * fator : (v ?? 0)]));
+    ajustarVinculo(a.vinculo, delta);
+    if (!repetida) a.cenas.push(cena.id);
+    this.cenaPendente = null;
+    this.registrar('info', opcao.reacao);
+    p.praticarArma(0.5);
+    this.ganharXp(XP.cena);
+    this.checarMarcosAlma();
+    return sucesso;
+  }
+
+  private checarMarcosAlma(): void {
+    const p = this.personagem;
+    const a = p.armaDaAlma;
+    if (!a) return;
+    if (prontaPrimeiraLiberacao(a) && !a.nomePendente) {
+      a.nomePendente = true;
+      this.registrar('sistema', 'O espírito se aproxima e, pela primeira vez, você ouve o nome dele. Chame-o para concluir a Primeira Liberação.');
+    }
+    if (prontaLiberacaoSuperior(a)) {
+      a.liberacao = 2;
+      this.registrar('sistema', `Liberação Superior. ${a.nome ?? 'O espírito'} pode se materializar ao seu lado, e a forma da arma se torna mais imponente.`);
+    }
+    if (!a.uniaoDespertada && uniaoPossivel(a)) {
+      a.uniaoDespertada = true;
+      this.registrar('sistema', 'Algo mudou entre você e o espírito. Em combate, vocês podem lutar como um só: Modo União.');
+    }
+  }
+
+  /** Primeira Liberação: o jogador chama o espírito pelo nome que ouviu. A forma verdadeira se revela. */
+  nomearArma(nome: string): Resultado {
+    const p = this.personagem;
+    const a = p.armaDaAlma;
+    if (!a || !a.nomePendente) return falha('O espírito ainda não revelou o nome.');
+    const limpo = nome.trim().replace(/\s+/g, ' ').slice(0, 30);
+    if (limpo.length < 2) return falha('Diga o nome que você ouviu.');
+    a.nome = limpo;
+    a.nomePendente = false;
+    a.liberacao = 1;
+    a.forma = formaVerdadeira(p.habilidadeEspecial.id, p.afinidades.primaria);
+    const hab = HABILIDADE_DA_ARMA[p.habilidadeEspecial.id];
+    this.registrar('sistema', `Primeira Liberação: ${limpo}. Forma revelada: ${NOMES_FORMA_ARMA[a.forma]}. Habilidade exclusiva: ${hab.nome}.`);
+    this.ganharXp(XP.forja);
+    this.checarMarcosAlma();
+    return sucesso;
+  }
+
+  // ---------- Despertar ----------
+
+  /** Chance da provação: corpo e alma preparados (atributos perto do limite, evolução, maestria). */
+  chanceDespertar(): number {
+    const p = this.personagem;
+    const proximidade = ATRIBUTOS_BASE.reduce((s, a) => s + Math.min(1, p.atributos()[a] / p.limiteAtributo(a)), 0) / ATRIBUTOS_BASE.length;
+    return Math.min(0.95, 0.35 + proximidade * 0.35 + p.evolucaoRacial * 0.05 + p.habilidadeEspecial.maestria / 500);
+  }
+
+  /**
+   * Provação do Despertar (cânone: transformação qualitativa; falha pode lesionar). No jogo, falhar
+   * derruba e lesiona, mas não mata. Exige estar inteiro, descansado e alimentado.
+   */
+  tentarDespertar(): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    const p = this.personagem;
+    if (!p.despertarPendente) return falha('Ainda não há Despertar a concluir.');
+    if (p.lesionado) return falha('Trate a lesão antes de tentar.');
+    const s = p.statusFinais();
+    if (p.vidaAtual < s.vidaMax || p.manaAtual < s.manaMax) return falha('Vida e mana precisam estar cheias.');
+    if (p.necessidades.fome < 50 || p.necessidades.sede < 50 || p.necessidades.energia < 50) return falha('Coma, beba e descanse antes.');
+    const chanceSucesso = this.chanceDespertar();
+    this.passarTempo(8, true);
+    if (chance(this.rng, chanceSucesso)) {
+      p.concluirDespertar();
+      p.restaurarTudo();
+      this.registrar('sistema', `Despertar concluído (${p.despertares}). Sua natureza se torna mais pronunciada; os limites naturais se elevam.`);
+      this.checarTitulos();
+      return sucesso;
+    }
+    p.lesionado = true;
+    p.receberDano(Math.ceil(s.vidaMax * 0.6));
+    if (!p.estaVivo()) p.reanimar(0.1);
+    this.registrar('perigo', 'A provação falhou. O corpo não sustentou a mudança; você acorda ferido e lesionado. Prepare-se melhor e tente de novo.');
+    return sucesso;
+  }
+
   viajar(destinoId: string): Resultado {
     const livre = this.exigirLivre();
     if (!livre.ok) return livre;
@@ -792,6 +1029,7 @@ export class Jornada {
       // Combate em andamento não é salvo: ao carregar, a criatura terá ido embora.
       encontro: this.encontro ? { ...this.encontro } : null,
       log: this.log.map((l) => ({ ...l })),
+      cenaPendente: this.cenaPendente,
       salvoEm: new Date().toISOString(),
     };
   }

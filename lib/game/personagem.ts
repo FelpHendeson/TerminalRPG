@@ -7,6 +7,8 @@ import { Inventario, type DadosInventario } from './inventario';
 import { Consumivel, Equipamento, SLOTS_EQUIPAMENTO, type Item, type ResultadoUso, type SlotEquipamento } from './itens';
 import type { Mundo } from './local';
 import type { DadosLivro } from './loja';
+import { modificadoresArmaSelada, type ArmaDaAlma } from './alma';
+import type { Companheiro } from './contratos';
 import type { Conjurador, DadosMagia } from './magia';
 import {
   AUMENTO_LIMITE_POR_EVOLUCAO,
@@ -72,6 +74,10 @@ export interface DadosPersonagem extends DadosEntidade {
   estatisticas?: Record<string, number>;
   /** Reputação com grupos de emergentes inteligentes. */
   reputacao?: Record<string, number>;
+  /** Fase 4 */
+  armaDaAlma?: ArmaDaAlma | null;
+  armaEmpunhada?: boolean;
+  companheiro?: Companheiro | null;
 }
 
 /** Técnica interna que mede o domínio da transformação racial (não vem de livro). */
@@ -120,6 +126,9 @@ export class Personagem extends Entidade {
   titulos: string[];
   estatisticas: Record<string, number>;
   reputacao: Record<string, number>;
+  armaDaAlma: ArmaDaAlma | null;
+  armaEmpunhada: boolean;
+  companheiro: Companheiro | null;
   inventario: Inventario;
   private equipados: Partial<Record<SlotEquipamento, Equipamento>> = {};
 
@@ -146,6 +155,9 @@ export class Personagem extends Entidade {
     this.titulos = [...(dados.titulos ?? [])];
     this.estatisticas = { ...(dados.estatisticas ?? {}) };
     this.reputacao = { ...(dados.reputacao ?? {}) };
+    this.armaDaAlma = dados.armaDaAlma ? structuredClone(dados.armaDaAlma) : null;
+    this.armaEmpunhada = !!this.armaDaAlma && (dados.armaEmpunhada ?? true);
+    this.companheiro = dados.companheiro ? { ...dados.companheiro } : null;
     // Raças com corpo espiritual já sabem (mal) manifestá-lo: a maestria começa em 0.
     if (temFormas(obterRaca(dados.racaId)) && !(TECNICA_TRANSFORMACAO in this.tecnicas)) this.tecnicas[TECNICA_TRANSFORMACAO] = 0;
     this.inventario = new Inventario(dados.capacidadeInventario ?? 20);
@@ -194,7 +206,12 @@ export class Personagem extends Entidade {
 
   override modificadores(): Modificador[] {
     const raciais = this.raca.modificadores.map((m) => ({ ...m, fonte: `raca:${this.racaId}` }));
-    const doEquipamento = Object.values(this.equipados).flatMap((e) => e?.modificadores() ?? []);
+    // Empunhando a Arma da Alma, ela ocupa a mão da arma comum.
+    const usaAlma = this.armaDaAlma !== null && this.armaEmpunhada;
+    const doEquipamento = Object.entries(this.equipados)
+      .filter(([slot]) => !(usaAlma && slot === 'arma'))
+      .flatMap(([, e]) => e?.modificadores() ?? []);
+    const daAlma = usaAlma ? modificadoresArmaSelada(this.atributosBase.inteligencia, this.armaDaAlma!.maestria) : [];
     const tecnicas: Modificador[] = [];
     if (this.conhece('golpe_preciso')) {
       tecnicas.push({ alvo: 'critico', tipo: 'plano', valor: 0.03 + this.maestriaDe('golpe_preciso') * 0.0007, fonte: 'tecnica:golpe_preciso' });
@@ -204,6 +221,7 @@ export class Personagem extends Entidade {
       ...super.modificadores(),
       ...raciais,
       ...doEquipamento,
+      ...daAlma,
       ...tecnicas,
       ...titulos,
       ...(this.lesionado ? [LESAO] : []),
@@ -498,6 +516,28 @@ export class Personagem extends Entidade {
     this.reputacao[faccao] = Math.max(-10, Math.min(10, this.reputacaoCom(faccao) + delta));
   }
 
+  // ---------- Arma da Alma ----------
+
+  /** Nível efetivo da Habilidade Especial: durante a ativação racial soma-se a evolução racial (cânone). */
+  nivelHabilidadeEfetivo(ativacaoRacial: boolean): number {
+    return this.habilidadeEspecial.nivel + (ativacaoRacial ? this.evolucaoRacial : 0);
+  }
+
+  praticarArma(intensidade = 1): number {
+    const a = this.armaDaAlma;
+    if (!a) return 0;
+    const ganho = ganhoMaestria(a.maestria, intensidade * this.multiplicadorMaestria());
+    a.maestria = Math.round((a.maestria + ganho) * 100) / 100;
+    return ganho;
+  }
+
+  alternarArmaDaAlma(): Resultado {
+    if (!this.armaDaAlma) return falha('Você não tem uma Arma da Alma.');
+    this.armaEmpunhada = !this.armaEmpunhada;
+    this.ajustarRecursos();
+    return sucesso;
+  }
+
   // ---------- Equipamento ----------
 
   equipado(slot: SlotEquipamento): Equipamento | undefined {
@@ -587,6 +627,9 @@ export class Personagem extends Entidade {
       titulos: [...this.titulos],
       estatisticas: { ...this.estatisticas },
       reputacao: { ...this.reputacao },
+      armaDaAlma: this.armaDaAlma ? structuredClone(this.armaDaAlma) : null,
+      armaEmpunhada: this.armaEmpunhada,
+      companheiro: this.companheiro ? { ...this.companheiro } : null,
       inventario: this.inventario.toJSON(),
       equipados,
     };
