@@ -2,7 +2,9 @@ import type { AtributoBase } from './atributos';
 import type { Catalogo } from './catalogo';
 import { calcularAtaque, chanceDeFuga } from './combate';
 import type { Criatura } from './criatura';
-import { calcularDanoMagico, planejarConjuracao } from './magia';
+import { calcularDanoMagico, planejarConjuracao, potenciaEfetiva } from './magia';
+import { CUSTO_FORMA, modificadoresForma, type Forma } from './racas';
+import { TECNICA_TRANSFORMACAO } from './personagem';
 import { dividirRecompensa, valorBasePontos } from './perigo';
 import type { Personagem } from './personagem';
 import { chance, rngPadrao, type Rng } from './rng';
@@ -17,6 +19,8 @@ export type AcaoJogador =
   | { tipo: 'defender' }
   | { tipo: 'habilidade' }
   | { tipo: 'usarItem'; itemId: string }
+  /** Manifesta uma forma racial (ou volta ao normal com forma null). */
+  | { tipo: 'transformar'; forma: Forma | null }
   | { tipo: 'fugir' };
 
 /** Tudo que acontece vira um evento. A UI só precisa ler o log para narrar a luta. */
@@ -32,7 +36,13 @@ export type EventoBatalha =
       vidaPaga: number;
       descontrole: boolean;
       sobrecarga: number;
+      /** Efeitos de suporte: ataque somado (revestimento) ou escudo criado (barreira). */
+      revestimento?: number;
+      barreira?: number;
+      golpes?: number;
     }
+  | { tipo: 'transformacao'; entidadeId: string; forma: Forma | null; forcada?: boolean }
+  | { tipo: 'barreiraAbsorveu'; entidadeId: string; absorvido: number }
   | { tipo: 'observacao'; alvoId: string; analisada: boolean; xp: number }
   | { tipo: 'defesa'; entidadeId: string }
   | { tipo: 'habilidade'; entidadeId: string; habilidadeId: string; bonusAtaque: number }
@@ -71,6 +81,9 @@ export class Batalha {
   private readonly observadas = new Set<string>();
   private defendendo = false;
   private armaConjurada = false;
+  private revestido = false;
+  private _forma: Forma | null = null;
+  private escudo = 0;
   private readonly _log: EventoBatalha[] = [];
 
   constructor(
@@ -101,6 +114,14 @@ export class Batalha {
     return this.armaConjurada;
   }
 
+  get forma(): Forma | null {
+    return this._forma;
+  }
+
+  get escudoAtual(): number {
+    return this.escudo;
+  }
+
   foiObservada(criaturaId: string): boolean {
     return this.observadas.has(criaturaId);
   }
@@ -127,7 +148,7 @@ export class Batalha {
       this.verificarFim(eventos);
     }
 
-    if (this._estado === 'em_andamento') this.recuperarMana();
+    if (this._estado === 'em_andamento') this.recuperarMana(eventos);
     this._turno++;
     this._log.push(...eventos);
     return eventos;
@@ -197,6 +218,15 @@ export class Batalha {
         eventos.push({ tipo: 'itemUsado', usuarioId: p.id, itemId: acao.itemId, vidaCurada: r.efeito!.vidaCurada, manaRestaurada: r.efeito!.manaRestaurada });
         return;
       }
+      case 'transformar': {
+        if (acao.forma === this._forma) throw new Error('Você já está nessa forma.');
+        if (acao.forma && !p.formasDisponiveis().includes(acao.forma)) throw new Error('Essa forma ainda não está ao seu alcance.');
+        if (acao.forma && p.manaAtual < CUSTO_FORMA[acao.forma]) throw new Error('Mana insuficiente para sustentar a forma.');
+        this.aplicarForma(acao.forma);
+        if (acao.forma) p.praticar(TECNICA_TRANSFORMACAO, 1.5);
+        eventos.push({ tipo: 'transformacao', entidadeId: p.id, forma: acao.forma });
+        return;
+      }
       case 'fugir': {
         const ativas = this.criaturasAtivas();
         const ninguemPersegue = ativas.every((c) => c.comportamento === 'presa' || c.comportamento === 'passiva');
@@ -210,11 +240,18 @@ export class Batalha {
     }
   }
 
+  private aplicarForma(forma: Forma | null): void {
+    const p = this.personagem;
+    if (this._forma) p.limparEfeitos(`forma:${this._forma}`);
+    this._forma = forma;
+    if (forma) for (const m of modificadoresForma(p.raca, forma)) p.adicionarEfeito(m);
+  }
+
   private ataqueDoJogador(alvo: Criatura, eventos: EventoBatalha[]): void {
     const p = this.personagem;
     const observada = this.observadas.has(alvo.id);
     // Golpes físicos não ferem seres imateriais; a arma de mana do Armado, sim.
-    if (alvo.definicao.imaterial && !this.armaConjurada) {
+    if (alvo.definicao.imaterial && !this.armaConjurada && !this.revestido) {
       eventos.push({ tipo: 'ataque', atacanteId: p.id, alvoId: alvo.id, dano: 0, critico: false, esquivou: false, imaterial: true });
       return;
     }
@@ -232,7 +269,7 @@ export class Batalha {
     const p = this.personagem;
     if (!p.conhece(magiaId)) throw new Error('Você não conhece essa magia.');
     const magia = this.catalogo.magias.exigir(magiaId);
-    const conjurador = { status: p.statusFinais(), afinidades: p.afinidades, maestria: p.maestriaDe(magiaId), passivas: p.passivas };
+    const conjurador = p.conjurador(magiaId);
     const plano = planejarConjuracao(conjurador, magia);
 
     let vidaPaga = 0;
@@ -247,9 +284,38 @@ export class Batalha {
     const descontrole = chance(this.rng, plano.chanceDescontrole);
 
     let dano = 0;
-    if (!descontrole) dano = alvo.receberDano(calcularDanoMagico(conjurador, magia, alvo.statusFinais().defesa, this.rng));
+    let revestimento: number | undefined;
+    let barreira: number | undefined;
+    let golpes: number | undefined;
+    if (!descontrole) {
+      switch (magia.efeito ?? 'dano') {
+        case 'dano':
+          dano = alvo.receberDano(calcularDanoMagico(conjurador, magia, alvo.statusFinais().defesa, this.rng));
+          break;
+        case 'rajada': {
+          golpes = magia.golpes ?? 3;
+          for (let i = 0; i < golpes && alvo.estaVivo(); i++) {
+            dano += alvo.receberDano(calcularDanoMagico(conjurador, magia, alvo.statusFinais().defesa, this.rng));
+          }
+          break;
+        }
+        case 'revestimento': {
+          revestimento = Math.max(1, Math.round(potenciaEfetiva(conjurador, magia) * 0.4));
+          p.limparEfeitos('magia:revestimento');
+          p.adicionarEfeito({ alvo: 'ataque', tipo: 'plano', valor: revestimento, fonte: 'magia:revestimento' });
+          // Revestir o corpo de mana também atinge seres imateriais.
+          this.revestido = true;
+          break;
+        }
+        case 'barreira':
+          barreira = Math.max(1, Math.round(potenciaEfetiva(conjurador, magia) * 1.2));
+          this.escudo = Math.max(this.escudo, barreira);
+          break;
+      }
+    }
     p.praticar(magiaId, descontrole ? 0.5 : 1);
-    eventos.push({ tipo: 'magia', conjuradorId: p.id, alvoId: alvo.id, magiaId, dano, custo: plano.custo, vidaPaga, descontrole, sobrecarga });
+    p.registrarUsoElemento(magia, descontrole ? 0.5 : 1);
+    eventos.push({ tipo: 'magia', conjuradorId: p.id, alvoId: alvo.id, magiaId, dano, custo: plano.custo, vidaPaga, descontrole, sobrecarga, revestimento, barreira, golpes });
     this.estimular('inteligencia', 1.5, eventos);
     if (p.esgotado) eventos.push({ tipo: 'esgotamento', entidadeId: p.id });
     if (!alvo.estaVivo()) eventos.push({ tipo: 'derrotado', entidadeId: alvo.id });
@@ -266,7 +332,13 @@ export class Batalha {
     }
     const p = this.personagem;
     const r = calcularAtaque(c, p, this.rng);
-    const bruto = this.defendendo ? Math.ceil(r.dano * (p.conhece('guarda') ? 0.35 : 0.5)) : r.dano;
+    let bruto = this.defendendo ? Math.ceil(r.dano * (p.conhece('guarda') ? 0.35 : 0.5)) : r.dano;
+    if (this.escudo > 0 && bruto > 0) {
+      const absorvido = Math.min(this.escudo, bruto);
+      this.escudo -= absorvido;
+      bruto -= absorvido;
+      eventos.push({ tipo: 'barreiraAbsorveu', entidadeId: p.id, absorvido });
+    }
     const dano = p.receberDano(bruto);
     eventos.push({ tipo: 'ataque', atacanteId: c.id, alvoId: p.id, dano, critico: r.critico, esquivou: r.esquivou });
     if (r.esquivou) this.estimular('destreza', 1.5, eventos);
@@ -274,8 +346,15 @@ export class Batalha {
     if (!p.estaVivo()) eventos.push({ tipo: 'derrotado', entidadeId: p.id });
   }
 
-  private recuperarMana(): void {
+  private recuperarMana(eventos: EventoBatalha[]): void {
     const p = this.personagem;
+    if (this._forma) {
+      // Sustentar a forma custa mana a cada turno; sem mana, o corpo volta ao normal.
+      if (!p.gastarMana(CUSTO_FORMA[this._forma])) {
+        this.aplicarForma(null);
+        eventos.push({ tipo: 'transformacao', entidadeId: p.id, forma: null, forcada: true });
+      } else p.praticar(TECNICA_TRANSFORMACAO, 0.3);
+    }
     const base = p.statusFinais().recuperacaoMana;
     p.restaurarMana(p.temHabilidade('folego_interior') ? base * 2 : base);
   }
@@ -292,6 +371,9 @@ export class Batalha {
     this._estado = estado;
     this.personagem.limparEfeitos();
     this.armaConjurada = false;
+    this._forma = null;
+    this.escudo = 0;
+    this.revestido = false;
     eventos.push(estado === 'vitoria' ? { tipo: 'fim', estado, recompensa: this.entregarRecompensa() } : { tipo: 'fim', estado });
   }
 

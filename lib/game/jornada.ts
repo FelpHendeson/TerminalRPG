@@ -3,8 +3,12 @@ import { Batalha, XP_OBSERVACAO, type AcaoJogador, type EventoBatalha } from './
 import type { Catalogo } from './catalogo';
 import { Criatura, type DadosCriatura } from './criatura';
 import type { Mundo } from './local';
+import { NOMES_ELEMENTO } from './afinidade';
 import { planejarConjuracao } from './magia';
-import { Personagem, type DadosPersonagemSalvos } from './personagem';
+import { chanceExtraOficio, type DadosReceita } from './oficios';
+import { indicePerigo } from './perigo';
+import { Personagem, TECNICA_TRANSFORMACAO, type DadosPersonagemSalvos } from './personagem';
+import { CUSTO_FORMA, NOMES_FORMA, nomeVariante } from './racas';
 import { falha, sucesso, type Resultado } from './resultado';
 import { chance, rngPadrao, type Rng } from './rng';
 
@@ -21,7 +25,15 @@ export const XP = {
   livro: 5,
   treino: 2,
   fugaBemSucedida: 2,
+  criar: 4,
+  negociar: 10,
+  evolucao: 60,
 } as const;
+
+/** Atenção acumulada a partir da qual uma Bênção Elemental pode (ou não) ser concedida. */
+export const LIMIAR_ATENCAO_BENCAO = 40;
+/** Reputação a partir da qual um grupo de emergentes deixa de tratar você como ameaça. */
+export const REPUTACAO_AMIGAVEL = 3;
 
 export const HORA_INICIAL = 14;
 export const INICIO_NOITE = 19;
@@ -161,6 +173,11 @@ export class Jornada {
     if (this.personagem.despertarPendente) {
       this.registrar('sistema', 'Marco atingido. O próximo nível exige concluir o Despertar.');
     }
+    this.checarTitulos();
+  }
+
+  private checarTitulos(): void {
+    for (const t of this.personagem.verificarTitulos()) this.registrar('sistema', `Título obtido: ${t.nome}. ${t.descricao}`);
   }
 
   private estimular(atributo: AtributoBase, quantidade: number): void {
@@ -207,9 +224,30 @@ export class Jornada {
       }
     }
     this.diasSobrevividos++;
+    this.personagem.contar('diasSobrevividos');
+    this.talvezConcederBencao();
     if (this.personagem.conhece('sobrevivencia_basica')) this.personagem.praticar('sobrevivencia_basica');
     this.registrar('sucesso', `Dia ${this.tempo.dia}. Você sobreviveu a mais uma noite em Aurorus.`);
     this.ganharXp(XP.diaSobrevivido);
+  }
+
+  /**
+   * Bênção Elemental (cânone): não se compra nem se reivindica. Exercitar o elemento primário acumula
+   * uma atenção que o jogador não vê; a concessão é rara e discricionária, decidida a cada amanhecer.
+   */
+  private talvezConcederBencao(): void {
+    const p = this.personagem;
+    const e = p.afinidades.primaria;
+    if (p.bencao || !e) return;
+    const atencao = p.atencaoPrimordial[e] ?? 0;
+    if (atencao < LIMIAR_ATENCAO_BENCAO) return;
+    if (!chance(this.rng, Math.min(0.2, 0.03 + (atencao - LIMIAR_ATENCAO_BENCAO) / 1000))) return;
+    p.receberBencao(e);
+    this.registrar('info', 'Antes do amanhecer, por um instante, algo vasto e antigo parece voltar a atenção para você.');
+    this.registrar(
+      'sistema',
+      `Bênção Elemental recebida: ${NOMES_ELEMENTO[e]}. Seu domínio sobre esse elemento passa a ser natural. Variante: ${nomeVariante(p.racaId, e)}.`,
+    );
   }
 
   private populacoesIniciais(): Record<string, Record<string, number>> {
@@ -282,6 +320,11 @@ export class Jornada {
     const c = this.catalogo.criaturas.exigir(id);
     const conhecida = this.personagem.bestiario[id]?.observada;
     const nome = conhecida ? c.nome : 'uma criatura desconhecida';
+    if (c.faccao && this.personagem.reputacaoCom(c.faccao) >= REPUTACAO_AMIGAVEL) {
+      this.encontro = { criaturaId: id, fase: 'avistado' };
+      this.registrar('info', `${c.nome} reconhece você e baixa a guarda.`);
+      return true;
+    }
     switch (c.comportamento) {
       case 'predador': {
         const percebe = this.personagem.temPassiva('sentidos_agucados') ? 0.6 : 0.3;
@@ -306,7 +349,13 @@ export class Jornada {
   }
 
   /** Responde a um encontro fora de combate. */
-  responderEncontro(resposta: 'observar' | 'atacar' | 'recuar'): Resultado {
+  /** Dá para negociar com a criatura do encontro atual? */
+  podeNegociar(): boolean {
+    const c = this.criaturaDoEncontro();
+    return !!c && !!c.inteligente && !!c.faccao;
+  }
+
+  responderEncontro(resposta: 'observar' | 'atacar' | 'recuar' | 'negociar'): Resultado {
     if (!this.encontro) return falha('Não há nenhum encontro agora.');
     const c = this.catalogo.criaturas.exigir(this.encontro.criaturaId);
     const p = this.personagem;
@@ -329,8 +378,11 @@ export class Jornada {
         }
         return sucesso;
       }
+      case 'negociar':
+        return this.negociar(c);
       case 'atacar': {
         this.encontro = null;
+        if (c.faccao) p.alterarReputacao(c.faccao, -2);
         if (c.inteligente) this.registrar('info', `${c.nome} demonstra inteligência. Lutar contra ela é uma escolha sua.`);
         this.iniciarBatalha(c);
         return sucesso;
@@ -350,6 +402,45 @@ export class Jornada {
         return sucesso;
       }
     }
+  }
+
+  /**
+   * Negociação com emergentes inteligentes: uma oferta (enquanto a confiança é baixa) e uma chance que
+   * cresce com a reputação e a inteligência. Sucesso rende uma troca e reputação; falha pode virar briga.
+   */
+  private negociar(c: DadosCriatura): Resultado {
+    const p = this.personagem;
+    if (!c.inteligente || !c.faccao) return falha('Não há como negociar com essa criatura.');
+    const reputacao = p.reputacaoCom(c.faccao);
+    const amigavel = reputacao >= REPUTACAO_AMIGAVEL;
+    const oferta = amigavel ? undefined : (c.aceita ?? []).find((id) => p.inventario.possui(id));
+    if (!amigavel && !oferta) return falha('Você não tem nada que pareça interessar a eles.');
+    if (oferta) p.inventario.remover(oferta);
+    this.passarTempo(1);
+    if (!p.estaVivo()) return sucesso;
+    const bonusAnalise = p.temHabilidade('analise') ? 0.1 : 0;
+    const prob = Math.min(0.95, Math.max(0.1, 0.45 + reputacao * 0.1 + p.statusFinais().inteligencia * 0.02 + bonusAnalise));
+    const nomeOferta = oferta ? this.catalogo.itens.exigir(oferta).nome.toLowerCase() : '';
+    if (chance(this.rng, prob)) {
+      this.encontro = null;
+      p.alterarReputacao(c.faccao, 1);
+      p.contar('negociacoes');
+      this.estimular('inteligencia', 1);
+      this.registrar('sucesso', oferta ? `${c.nome} aceita ${nomeOferta} e relaxa os ombros.` : `${c.nome} se aproxima sem desconfiança.`);
+      const trocas = c.trocas ?? [];
+      if (trocas.length > 0) this.receberItem(trocas[Math.floor(this.rng() * trocas.length)], 1);
+      this.ganharXp(XP.negociar);
+      return sucesso;
+    }
+    if (chance(this.rng, 0.5)) {
+      this.encontro = null;
+      this.registrar('perigo', `${c.nome} interpreta mal o gesto e ataca.`);
+      this.iniciarBatalha(c);
+    } else {
+      this.encontro = null;
+      this.registrar('info', oferta ? `${c.nome} pega ${nomeOferta} e some entre as pedras, sem confiar em você.` : `${c.nome} recua, ainda desconfiado.`);
+    }
+    return sucesso;
   }
 
   // ---------- Combate ----------
@@ -380,6 +471,9 @@ export class Jornada {
         for (const id of r?.derrotadas ?? []) {
           const pops = (this.populacoes[this.local.id] ??= {});
           pops[id] = Math.max(0, (pops[id] ?? 0) - 1);
+          const dados = this.catalogo.criaturas.exigir(id);
+          if (indicePerigo(dados.perigo) >= indicePerigo('perigosa')) this.personagem.contar('derrotasPerigosas');
+          if (dados.faccao) this.personagem.alterarReputacao(dados.faccao, -1);
         }
         if (r) {
           const partes = r.partes.map((x) => `${x.quantidade}× ${this.catalogo.itens.exigir(x.itemId).nome}`).join(', ');
@@ -387,6 +481,7 @@ export class Jornada {
           if (r.niveisGanhos > 0) this.registrar('sucesso', `Nível ${this.personagem.nivel} alcançado.`);
         }
         this.passarTempo(1);
+        this.checarTitulos();
         break;
       }
       case 'fuga':
@@ -559,15 +654,13 @@ export class Jornada {
     const p = this.personagem;
     if (!p.conhece(magiaId)) return falha('Você não conhece essa magia.');
     const magia = this.catalogo.magias.exigir(magiaId);
-    const plano = planejarConjuracao(
-      { status: p.statusFinais(), afinidades: p.afinidades, maestria: p.maestriaDe(magiaId), passivas: p.passivas },
-      magia,
-    );
+    const plano = planejarConjuracao(p.conjurador(magiaId), magia);
     if (p.manaAtual < plano.custo) return falha('Mana insuficiente para praticar.');
     p.gastarMana(plano.custo);
     if (plano.danoSobrecarga > 0) p.receberDano(plano.danoSobrecarga);
     const descontrole = chance(this.rng, plano.chanceDescontrole);
     p.praticar(magiaId, descontrole ? 0.5 : 1.5);
+    p.registrarUsoElemento(magia, descontrole ? 0.5 : 1);
     this.estimular('inteligencia', 1.5);
     this.passarTempo(1);
     this.ganharXp(XP.treino);
@@ -577,6 +670,85 @@ export class Jornada {
         ? `${magia.nome} sai do controle e se desfaz. Ainda assim, você aprende com o erro.`
         : `Você pratica ${magia.nome}. Maestria: ${Math.floor(p.maestriaDe(magiaId))}.`,
     );
+    return sucesso;
+  }
+
+  // ---------- Transformação e evolução racial ----------
+
+  /** Treina manifestar a forma mais simples: 2 horas, mana e maestria da transformação. */
+  praticarTransformacao(): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    const p = this.personagem;
+    const formas = p.formasDisponiveis();
+    if (formas.length === 0) return falha('Sua raça não tem formas raciais.');
+    const forma = formas[formas.length - 1];
+    const custo = CUSTO_FORMA[forma] * 3;
+    if (p.manaAtual < custo) return falha('Mana insuficiente para sustentar a forma durante o treino.');
+    if (p.necessidades.energia < 15) return falha('Você está exausto demais para treinar.');
+    p.gastarMana(custo);
+    this.passarTempo(2);
+    if (!p.estaVivo()) return sucesso;
+    p.alterarNecessidade('energia', -15);
+    p.praticar(TECNICA_TRANSFORMACAO, 2);
+    this.estimular('vitalidade', 1.5);
+    this.ganharXp(XP.treino);
+    this.registrar('info', `Você sustenta a ${NOMES_FORMA[forma].toLowerCase()} por um tempo. Maestria da transformação: ${Math.floor(p.maestriaDe(TECNICA_TRANSFORMACAO))}.`);
+    return sucesso;
+  }
+
+  evoluirRaca(): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    const p = this.personagem;
+    const r = p.evoluirRaca();
+    if (!r.ok) return r;
+    this.passarTempo(4, true);
+    this.registrar('sistema', `Evolução racial concluída (${p.evolucaoRacial}). O corpo se aproxima do corpo espiritual; seus limites naturais se elevam.`);
+    const novas = p.formasDisponiveis();
+    if (novas.length > 0) this.registrar('sucesso', `Formas ao seu alcance: ${novas.map((f) => NOMES_FORMA[f]).join(', ')}.`);
+    this.ganharXp(XP.evolucao);
+    return sucesso;
+  }
+
+  // ---------- Ofícios ----------
+
+  receitasConhecidas(): DadosReceita[] {
+    return this.catalogo.receitas.todos().filter((r) => this.personagem.conhece(r.tecnica));
+  }
+
+  /** Motivo pelo qual a receita não pode ser feita agora, ou null. */
+  impedimentoReceita(r: DadosReceita): string | null {
+    const p = this.personagem;
+    if (!p.conhece(r.tecnica)) return 'Você não conhece esse ofício.';
+    if ((r.maestriaMinima ?? 0) > p.maestriaDe(r.tecnica)) return `Requer maestria ${r.maestriaMinima}.`;
+    if (r.exigeAbrigo && !this.temAbrigoAqui) return 'Precisa de um abrigo montado aqui (fogo e espaço para trabalhar).';
+    for (const ing of r.ingredientes) {
+      if (!p.inventario.possui(ing.itemId, ing.quantidade)) return 'Faltam materiais.';
+    }
+    return null;
+  }
+
+  criar(receitaId: string): Resultado {
+    const livre = this.exigirLivre();
+    if (!livre.ok) return livre;
+    const p = this.personagem;
+    const r = this.catalogo.receitas.exigir(receitaId);
+    const imp = this.impedimentoReceita(r);
+    if (imp) return falha(imp);
+    for (const ing of r.ingredientes) p.inventario.remover(ing.itemId, ing.quantidade);
+    const item = this.catalogo.itens.exigir(r.resultado.itemId);
+    const quantidade = r.resultado.quantidade + (chance(this.rng, chanceExtraOficio(p.maestriaDe(r.tecnica))) ? 1 : 0);
+    if (!p.inventario.adicionar(item, quantidade)) {
+      for (const ing of r.ingredientes) p.inventario.adicionar(this.catalogo.itens.exigir(ing.itemId), ing.quantidade);
+      return falha('Não há espaço na mochila para o resultado.');
+    }
+    this.passarTempo(r.horas);
+    p.praticar(r.tecnica, 1.5);
+    p.contar('criacoes', quantidade);
+    this.estimular('destreza', 0.5);
+    this.registrar('sucesso', `Criado: ${quantidade}× ${item.nome}.`);
+    this.ganharXp(XP.criar);
     return sucesso;
   }
 

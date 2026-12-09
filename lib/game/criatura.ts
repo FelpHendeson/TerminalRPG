@@ -60,6 +60,12 @@ export interface DadosCriatura {
   pontoFraco?: string;
   /** Espécie com inteligência de tipo humano (ou em desenvolvimento). Abater não é moralmente neutro. */
   inteligente?: boolean;
+  /** Grupo de emergentes inteligentes com quem se pode negociar e ganhar reputação. */
+  faccao?: string;
+  /** Itens que aceitam como oferta numa negociação. */
+  aceita?: string[];
+  /** Itens que podem oferecer em troca. */
+  trocas?: string[];
   /** Existência espiritual sem corpo físico: golpes físicos não a ferem, magia sim. */
   imaterial?: boolean;
 }

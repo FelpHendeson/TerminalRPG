@@ -78,7 +78,7 @@ export function bonusMaestria(maestria: number): BonusMaestria {
   return { custo: 1 - m * 0.003, potencia: 1 + m * 0.005, falha: -m * 0.002 };
 }
 
-export type CategoriaTecnica = 'magia' | 'sobrevivencia' | 'combate';
+export type CategoriaTecnica = 'magia' | 'sobrevivencia' | 'combate' | 'oficio' | 'racial';
 
 /** Técnica aprendida (por livro ou outro meio). Magias têm também um DadosMagia com o mesmo id. */
 export interface DadosTecnica {
