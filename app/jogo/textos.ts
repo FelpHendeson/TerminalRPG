@@ -67,7 +67,7 @@ export function textoEvento(ev: EventoBatalha, j: Jornada, catalogo: Catalogo): 
     case 'esgotamento':
       return 'Esgotamento: sua mana acabou e o corpo pesa.';
     case 'derrotado':
-      return ev.entidadeId === p.id ? 'Você cai.' : `${nome(ev.entidadeId)} foi derrotada.`;
+      return ev.entidadeId === p.id ? 'Você cai.' : `${nome(ev.entidadeId)} tomba e não se levanta.`;
     case 'fim':
       switch (ev.estado) {
         case 'vitoria':

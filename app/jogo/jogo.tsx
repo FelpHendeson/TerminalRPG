@@ -55,9 +55,11 @@ export function Jogo({ userId, nomeConta }: { userId: string; nomeConta: string 
     if (!nuvemDisponivel.current) return;
     if (timerNuvem.current) clearTimeout(timerNuvem.current);
     timerNuvem.current = setTimeout(() => {
+      // Só desiste da nuvem quando o servidor diz que ela não existe (503) ou que a sessão caiu (401).
+      // Falha de rede é passageira: o próximo save tenta de novo.
       fetch('/api/jogo/save', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dados) })
-        .then((r) => { if (!r.ok) nuvemDisponivel.current = false; })
-        .catch(() => { nuvemDisponivel.current = false; });
+        .then((r) => { if (r.status === 503 || r.status === 401) nuvemDisponivel.current = false; })
+        .catch(() => { /* rede instável: tenta no próximo save */ });
     }, 2500);
   }, [userId]);
 
