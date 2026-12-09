@@ -27,3 +27,4 @@ export * from './resultado';
 export * from './rng';
 export * from './social';
 export * from './titulos';
+export * from './tutorial';
