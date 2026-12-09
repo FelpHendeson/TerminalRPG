@@ -36,3 +36,8 @@
 .jg-tecnica{font-size:13px;margin:8px 0}.jg-livro{padding:10px 0;border-bottom:1px solid #1f2a33;font-size:13px}.jg-livro:last-child{border-bottom:0}
 .jg-recomecar{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:12px}.jg-recomecar .subtle-link{background:none;border:0;margin:0}
 .jg-main .notice{margin:0}
+.jg-botoes{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.jg-linha-form{display:flex;gap:6px;margin:6px 0 10px}.jg-linha-form input{flex:1;min-width:0;min-height:40px;background:#060e16;color:var(--cream);border:1px solid var(--line);padding:8px 10px;font-size:15px}
+.jg-abas-mini button{font-size:11px;padding:8px}
+.jg-ranking{list-style:none;margin:10px 0 0;padding:0}.jg-ranking li{display:grid;grid-template-columns:28px 1fr auto;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.jg-ranking li.voce{color:var(--gold)}.jg-pos{color:var(--muted)}
+.jg-conversa{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:360px;overflow-y:auto}.jg-conversa li{display:flex;flex-direction:column;align-self:flex-start;max-width:85%;background:#0a1520;border:1px solid var(--line);padding:6px 10px;font-size:14px}.jg-conversa li.minha{align-self:flex-end;border-color:var(--gold)}
